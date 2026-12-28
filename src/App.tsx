@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { FolderUp } from 'lucide-react';
 import {
   askGroundedChat,
   checkEngineHealth,
+  clearServerSession,
   dismissFindingApi,
   fetchPersistedAudits,
   mapReportToScanSummary,
@@ -11,10 +13,16 @@ import {
   startServerRescan,
   startWorkspaceSelfAudit,
   streamAuditEvents,
+  syncServerSession,
   type AuditStreamEvent,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
 import { fetchPublicGitHubFiles, parseGitHubUrl } from './lib/github';
+import {
+  getUserDisplayProfile,
+  signOutSupabase,
+  supabase,
+} from './lib/supabase';
 import {
   MAX_FILE_BYTES,
   MAX_SCAN_FILES,
@@ -37,6 +45,7 @@ import {
 } from './components/ChatThread';
 import { Composer, type AttachedPreview } from './components/Composer';
 import { EmptyState } from './components/EmptyState';
+import { LoginPage } from './components/LoginPage';
 import { RankedReportView } from './components/RankedReportView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -118,7 +127,34 @@ async function readDroppedEntries(
   return { files: collected, rootLabel, kind: sawDir ? 'folder' : 'files' };
 }
 
+function extractOAuthCallbackError(): string | null {
+  if (typeof window === 'undefined') return null;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const errDesc =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error');
+
+  if (errDesc) {
+    const cleanUrl = window.location.pathname;
+    window.history.replaceState({}, document.title, cleanUrl);
+    return errDesc.replace(/\+/g, ' ');
+  }
+  return null;
+}
+
 export function App() {
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(supabase));
+  const [loginDismissed, setLoginDismissed] = useState(false);
+  const [oauthError] = useState<string | null>(extractOAuthCallbackError);
+
   const [sessions, setSessions] = useState<ScanSession[]>(loadSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<WorkspaceMode>('chat');
@@ -135,6 +171,50 @@ export function App() {
   const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const currentUser = data.session?.user ?? null;
+      setAuthUser(currentUser);
+      setAuthLoading(false);
+      if (data.session?.access_token) {
+        void syncServerSession(data.session.access_token);
+      }
+      if (window.location.search.includes('code=')) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      const nextUser = nextSession?.user ?? null;
+      setAuthUser(nextUser);
+      setAuthLoading(false);
+      if (nextSession?.access_token) {
+        setLoginDismissed(false);
+        void syncServerSession(nextSession.access_token);
+        if (window.location.search.includes('code=')) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const showLoginScreen = !authUser && !loginDismissed;
+
+  useEffect(() => {
+    if (showLoginScreen) return;
     void checkEngineHealth().then(async (h) => {
       const online = Boolean(h?.ok);
       setEngineOnline(online);
@@ -164,7 +244,7 @@ export function App() {
         }
       }
     });
-  }, []);
+  }, [showLoginScreen, authUser?.id]);
 
   const [pendingFiles, setPendingFiles] = useState<ScannableFile[]>([]);
   const [attachedPreview, setAttachedPreview] = useState<AttachedPreview | null>(
@@ -1034,6 +1114,25 @@ export function App() {
     }
   };
 
+  async function handleSignOut() {
+    await signOutSupabase();
+    await clearServerSession();
+    setAuthUser(null);
+    setLoginDismissed(false);
+  }
+
+  const userProfile = authUser ? getUserDisplayProfile(authUser) : null;
+
+  if (showLoginScreen) {
+    return (
+      <LoginPage
+        authInitializing={authLoading}
+        initialError={oauthError}
+        onBack={() => setLoginDismissed(true)}
+      />
+    );
+  }
+
   return (
     <div
       className="app-shell"
@@ -1062,6 +1161,7 @@ export function App() {
         sessions={sessions}
         activeSessionId={activeSessionId}
         collapsed={sidebarCollapsed}
+        userAccount={userProfile}
         onCollapse={() => setSidebarCollapsed(true)}
         onNewScan={handleNewScan}
         onSelectSession={(id) => {
@@ -1075,6 +1175,8 @@ export function App() {
         onAuditWorkspace={() => void handleAuditWorkspace()}
         onOpenRules={() => setActiveModal('rules')}
         onOpenSettings={() => setActiveModal('settings')}
+        onOpenLogin={() => setLoginDismissed(false)}
+        onSignOut={() => void handleSignOut()}
       />
 
       <main className="main-panel">

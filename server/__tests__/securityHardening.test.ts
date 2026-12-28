@@ -338,4 +338,43 @@ describe('Full Security Hardening Verification Suite', () => {
     assert.equal(meta.code_slices, undefined);
     assert.equal(meta.source_code, undefined);
   });
+
+  it('6. Supabase JWT session sync binds HttpOnly cookie and clears on logout', async () => {
+    const googleUserUuid = '33333333-3333-4333-8333-333333333333';
+    const sbJwt = signAuthJwt({ sub: googleUserUuid, source: 'supabase' });
+
+    const syncRes = await fetch(`${apiBase}/api/auth/session`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sbJwt}` },
+    });
+    assert.equal(syncRes.status, 200);
+    const syncBody = (await syncRes.json()) as { ok: boolean; userId: string; source: string };
+    assert.equal(syncBody.userId, googleUserUuid);
+    assert.equal(syncBody.source, 'supabase');
+
+    const setCookie = syncRes.headers.get('set-cookie') || '';
+    assert.ok(setCookie.includes('codewhale_session='), 'Must mint codewhale_session cookie');
+    assert.ok(setCookie.includes('HttpOnly'), 'Session cookie must be HttpOnly');
+    const cookiePair = setCookie.split(';')[0];
+
+    // Cookie authenticates requests (such as EventSource) even when REQUIRE_SUPABASE_JWT=true
+    const prevRequire = process.env.REQUIRE_SUPABASE_JWT;
+    process.env.REQUIRE_SUPABASE_JWT = 'true';
+    try {
+      const creditsRes = await fetch(`${apiBase}/api/credits`, {
+        headers: { Cookie: cookiePair },
+      });
+      assert.equal(creditsRes.status, 200);
+      const creditsJson = (await creditsRes.json()) as { account: { userId: string } };
+      assert.equal(creditsJson.account.userId, googleUserUuid);
+    } finally {
+      if (prevRequire === undefined) delete process.env.REQUIRE_SUPABASE_JWT;
+      else process.env.REQUIRE_SUPABASE_JWT = prevRequire;
+    }
+
+    const logoutRes = await fetch(`${apiBase}/api/auth/logout`, { method: 'POST' });
+    assert.equal(logoutRes.status, 200);
+    const clearHeader = logoutRes.headers.get('set-cookie') || '';
+    assert.ok(clearHeader.includes('Max-Age=0'), 'Logout must expire session cookie');
+  });
 });

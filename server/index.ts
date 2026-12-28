@@ -25,10 +25,14 @@ import {
   safeExtractZip,
 } from './security/archiveSandbox.ts';
 import {
+  SESSION_COOKIE_NAME,
+  clearSessionCookie,
   getRequestUser,
   mintSessionCookie,
   requireAuditOwner,
   requireAuthMiddleware,
+  verifyAuthJwt,
+  verifyBearerToken,
 } from './security/authz.ts';
 import { strictCorsMiddleware } from './security/cors.ts';
 import { requestIdMiddleware, unifiedErrorHandler } from './security/errorHandler.ts';
@@ -311,19 +315,47 @@ export function createApp(options?: {
     });
   });
 
-  // ---- Browser Anonymous Session Endpoint (HttpOnly signed JWT; disabled when REQUIRE_SUPABASE_JWT=true) ----
-  app.post('/api/auth/session', (req: Request, res: Response) => {
+  // ---- Session Sync & Logout Endpoints (Binds verified Supabase JWT or dev session to HttpOnly cookie for SSE) ----
+  app.post('/api/auth/session', async (req: Request, res: Response) => {
+    const authHeader = req.header('authorization')?.trim();
+    if (authHeader?.toLowerCase().startsWith('bearer ')) {
+      const rawToken = authHeader.slice(7).trim();
+      const verified = await verifyBearerToken(rawToken);
+      if (!verified) {
+        res.status(401).json({ error: 'Invalid or expired Supabase token.', code: 'UNAUTHORIZED' });
+        return;
+      }
+      mintSessionCookie(res, verified.id, 'supabase');
+      res.status(200).json({ ok: true, userId: verified.id, source: 'supabase' });
+      return;
+    }
+
     if (process.env.REQUIRE_SUPABASE_JWT === 'true') {
       res.status(401).json({ error: 'Supabase JWT login is required.', code: 'UNAUTHORIZED' });
       return;
     }
+
     const existingHeader = req.header('cookie') || '';
-    if (existingHeader.includes('codewhale_session=')) {
-      res.status(200).json({ ok: true, existing: true });
-      return;
+    const match = existingHeader
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    if (match) {
+      const rawCookie = decodeURIComponent(match.slice(SESSION_COOKIE_NAME.length + 1));
+      const existingUser = verifyAuthJwt(rawCookie);
+      if (existingUser) {
+        res.status(200).json({ ok: true, existing: true, userId: existingUser.id });
+        return;
+      }
     }
-    const { userId } = mintSessionCookie(res);
-    res.status(201).json({ ok: true, userId });
+
+    const { userId } = mintSessionCookie(res, undefined, 'anon');
+    res.status(201).json({ ok: true, userId, source: 'anon' });
+  });
+
+  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+    clearSessionCookie(res);
+    res.status(200).json({ ok: true });
   });
 
   // ---- Credits & Account Inspection (Strict server-side user identity) ----

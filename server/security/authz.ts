@@ -15,6 +15,7 @@ const DEV_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 export interface AuthenticatedUser {
   id: string;
   role: 'authenticated' | 'service';
+  source?: 'supabase' | 'anon';
 }
 
 export class UnauthorizedError extends Error {
@@ -67,6 +68,7 @@ function b64urlEncode(buf: Buffer | string): string {
 export function signAuthJwt(params: {
   sub: string;
   role?: 'authenticated' | 'service';
+  source?: 'supabase' | 'anon';
   expiresInSec?: number;
   secret?: string;
 }): string {
@@ -76,6 +78,7 @@ export function signAuthJwt(params: {
     JSON.stringify({
       sub: params.sub,
       role: params.role ?? 'authenticated',
+      ...(params.source ? { src: params.source } : {}),
       iat: nowSec,
       exp: nowSec + (params.expiresInSec ?? 3600),
     }),
@@ -92,13 +95,14 @@ export function verifyAuthJwt(token: string, overrideSecret?: string): Authentic
   if (!headerB64 || !payloadB64 || !sigB64) return null;
 
   let header: { alg?: string };
-  let payload: { sub?: unknown; role?: unknown; exp?: unknown };
+  let payload: { sub?: unknown; role?: unknown; exp?: unknown; src?: unknown };
   try {
     header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as { alg?: string };
     payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
       sub?: unknown;
       role?: unknown;
       exp?: unknown;
+      src?: unknown;
     };
   } catch {
     return null;
@@ -132,6 +136,7 @@ export function verifyAuthJwt(token: string, overrideSecret?: string): Authentic
   return {
     id: payload.sub,
     role: payload.role === 'service' ? 'service' : 'authenticated',
+    source: payload.src === 'supabase' ? 'supabase' : payload.src === 'anon' ? 'anon' : undefined,
   };
 }
 
@@ -180,6 +185,17 @@ async function verifyViaSupabaseAuthApi(bearerToken: string): Promise<Authentica
   }
 }
 
+export async function verifyBearerToken(rawToken: string): Promise<AuthenticatedUser | null> {
+  const localUser = verifyAuthJwt(rawToken);
+  if (localUser) return { ...localUser, source: localUser.source ?? 'supabase' };
+
+  // Fallback to live Supabase /auth/v1/user check when local HS256 secret doesn't match (e.g. ES256 Supabase JWKs)
+  const remoteUser = await verifyViaSupabaseAuthApi(rawToken);
+  if (remoteUser) return { ...remoteUser, source: 'supabase' };
+
+  return null;
+}
+
 /**
  * Cryptographically verifies the logged-in user strictly from Bearer JWT or server-signed session cookie.
  * NEVER trusts user_id, plan, or credits in request bodies, query strings, or unverified headers like x-user-id.
@@ -188,21 +204,22 @@ export async function requireAuthUser(req: Request): Promise<AuthenticatedUser> 
   const authHeader = req.header('authorization')?.trim();
   if (authHeader?.toLowerCase().startsWith('bearer ')) {
     const rawToken = authHeader.slice(7).trim();
-    const localUser = verifyAuthJwt(rawToken);
-    if (localUser) return localUser;
-
-    // Fallback to live Supabase /auth/v1/user check when local HS256 secret doesn't match (e.g. ES256 Supabase JWKs)
-    const remoteUser = await verifyViaSupabaseAuthApi(rawToken);
-    if (remoteUser) return remoteUser;
+    const verified = await verifyBearerToken(rawToken);
+    if (verified) return verified;
 
     throw new UnauthorizedError('Invalid or expired authorization token.');
   }
 
   const cookies = parseCookies(req.header('cookie'));
   const sessionCookie = cookies[SESSION_COOKIE_NAME];
-  if (sessionCookie && process.env.REQUIRE_SUPABASE_JWT !== 'true') {
+  if (sessionCookie) {
     const cookieUser = verifyAuthJwt(sessionCookie);
-    if (cookieUser) return cookieUser;
+    if (
+      cookieUser &&
+      (process.env.REQUIRE_SUPABASE_JWT !== 'true' || cookieUser.source === 'supabase')
+    ) {
+      return cookieUser;
+    }
   }
 
   throw new UnauthorizedError('Authentication required.');
@@ -251,8 +268,14 @@ export function requireAuditOwner(
 export function mintSessionCookie(
   res: Response,
   userId: string = crypto.randomUUID(),
+  source: 'supabase' | 'anon' = 'anon',
 ): { userId: string; token: string } {
-  const token = signAuthJwt({ sub: userId, role: 'authenticated', expiresInSec: 7 * 24 * 3600 });
+  const token = signAuthJwt({
+    sub: userId,
+    role: 'authenticated',
+    source,
+    expiresInSec: 7 * 24 * 3600,
+  });
   const isProd = process.env.NODE_ENV === 'production';
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -264,4 +287,17 @@ export function mintSessionCookie(
   ];
   res.setHeader('Set-Cookie', attrs.join('; '));
   return { userId, token };
+}
+
+export function clearSessionCookie(res: Response): void {
+  const isProd = process.env.NODE_ENV === 'production';
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    ...(isProd ? ['Secure'] : []),
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
 }

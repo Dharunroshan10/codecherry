@@ -1,6 +1,8 @@
 import {
   BookOpen,
   FileSearch,
+  LogIn,
+  LogOut,
   PanelLeftClose,
   Plus,
   Settings,
@@ -9,10 +11,19 @@ import {
 import type { ScanSession } from '../types/audit';
 import { BrandMark } from './BrandMark';
 
+export interface SidebarUserAccount {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  initials: string;
+}
+
 interface SidebarProps {
   sessions: ScanSession[];
   activeSessionId: string | null;
   collapsed: boolean;
+  userAccount?: SidebarUserAccount | null;
   onCollapse: () => void;
   onNewScan: () => void;
   onSelectSession: (id: string) => void;
@@ -20,6 +31,8 @@ interface SidebarProps {
   onAuditWorkspace: () => void;
   onOpenRules: () => void;
   onOpenSettings: () => void;
+  onOpenLogin?: () => void;
+  onSignOut?: () => void;
 }
 
 function scoreToneClass(score: number): string {
@@ -32,6 +45,7 @@ export function Sidebar({
   sessions,
   activeSessionId,
   collapsed,
+  userAccount = null,
   onCollapse,
   onNewScan,
   onSelectSession,
@@ -39,6 +53,8 @@ export function Sidebar({
   onAuditWorkspace,
   onOpenRules,
   onOpenSettings,
+  onOpenLogin,
+  onSignOut,
 }: SidebarProps) {
   return (
     <>
@@ -151,6 +167,52 @@ export function Sidebar({
         </div>
 
         <div className="sidebar__footer">
+          {userAccount ? (
+            <div className="sidebar__account">
+              <div className="sidebar__account-info">
+                {userAccount.avatarUrl ? (
+                  <img
+                    src={userAccount.avatarUrl}
+                    alt={userAccount.name}
+                    className="sidebar__avatar"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <span className="sidebar__avatar sidebar__avatar--fallback" aria-hidden="true">
+                    {userAccount.initials}
+                  </span>
+                )}
+                <div className="sidebar__account-meta">
+                  <span className="sidebar__account-name">{userAccount.name}</span>
+                  {userAccount.email && (
+                    <span className="sidebar__account-email">{userAccount.email}</span>
+                  )}
+                </div>
+              </div>
+              {onSignOut && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                >
+                  <LogOut size={15} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ) : (
+            onOpenLogin && (
+              <button
+                type="button"
+                className="sidebar__nav-item"
+                onClick={onOpenLogin}
+              >
+                <LogIn size={15} strokeWidth={1.6} aria-hidden="true" />
+                <span>Sign in with Google</span>
+              </button>
+            )
+          )}
           <button
             type="button"
             className="sidebar__nav-item"

@@ -1,3 +1,4 @@
+import { getActiveSupabaseSession } from './supabase';
 import type {
   BlastRadiusSummary,
   ChatCitation,
@@ -152,24 +153,69 @@ export async function checkEngineHealth(): Promise<EngineHealth | null> {
 }
 
 let sessionPromise: Promise<void> | null = null;
+let syncedTokenKey: string | null = null;
 
-async function ensureAuthSession(): Promise<void> {
-  if (!sessionPromise) {
-    sessionPromise = fetch('/api/auth/session', {
-      method: 'POST',
-      credentials: 'include',
-    })
-      .then(() => undefined)
-      .catch(() => {
-        sessionPromise = null;
-      });
+export async function syncServerSession(explicitAccessToken?: string | null): Promise<void> {
+  const session =
+    explicitAccessToken !== undefined ? null : await getActiveSupabaseSession();
+  const accessToken =
+    explicitAccessToken !== undefined
+      ? explicitAccessToken
+      : (session?.access_token ?? null);
+
+  const nextKey = accessToken ? `sb:${accessToken.slice(-24)}` : 'anon';
+  if (sessionPromise && syncedTokenKey === nextKey) {
+    return sessionPromise;
   }
+
+  syncedTokenKey = nextKey;
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  sessionPromise = fetch('/api/auth/session', {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+  })
+    .then(() => undefined)
+    .catch(() => {
+      sessionPromise = null;
+      syncedTokenKey = null;
+    });
+
   return sessionPromise;
 }
 
+export async function clearServerSession(): Promise<void> {
+  sessionPromise = null;
+  syncedTokenKey = null;
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+    });
+  } catch {
+    // Ignore network errors when backend is offline
+  }
+}
+
 async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await ensureAuthSession();
-  return fetch(input, { ...init, credentials: 'include' });
+  const session = await getActiveSupabaseSession();
+  const accessToken = session?.access_token ?? null;
+  await syncServerSession(accessToken);
+
+  const mergedHeaders = new Headers(init.headers ?? undefined);
+  if (accessToken && !mergedHeaders.has('Authorization')) {
+    mergedHeaders.set('Authorization', `Bearer ${accessToken}`);
+  }
+
+  return fetch(input, {
+    ...init,
+    headers: mergedHeaders,
+    credentials: 'include',
+  });
 }
 
 export async function fetchPersistedAudits(): Promise<ServerAuditReport[]> {
