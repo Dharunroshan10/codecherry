@@ -238,8 +238,8 @@ export async function callRoutedLlm(params: {
         { role: 'user', content: params.prompt },
       ],
     };
-    if (cfg.provider === 'nvidia' && params.jsonMode) {
-      // Keep NVIDIA Nemotron/Qwen fast & strict JSON without hidden reasoning token exhaustion
+    if (cfg.provider === 'nvidia') {
+      // Keep NVIDIA Nemotron/Qwen fast & clean without leaking thinking prose into chat or JSON
       bodyPayload.chat_template_kwargs = { enable_thinking: false };
     }
     if (cfg.provider === 'openai' && params.jsonMode) {
@@ -279,6 +279,57 @@ export async function callRoutedLlm(params: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function stripThinkingProse(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^\s*Here's a thinking process:[\s\S]*?(?:\n\n|$)/i, '')
+    .trim();
+}
+
+export async function callRoutedLlmWithFailover(params: {
+  tier: ModelTier;
+  system: string;
+  prompt: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+  temperature?: number;
+  jsonMode?: boolean;
+  providers?: LlmProviderConfig[];
+}): Promise<{ result: LlmCallResult; failoverEvents: string[] }> {
+  const candidates = params.providers ?? resolveAllLlmProviders();
+  if (candidates.length === 0) {
+    throw new Error('NO_LLM_KEY');
+  }
+
+  const failoverEvents: string[] = [];
+  let lastError: unknown = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cfg = candidates[i];
+    try {
+      const rawResult = await callRoutedLlm({
+        ...params,
+        config: cfg,
+      });
+      return {
+        result: {
+          ...rawResult,
+          text: params.jsonMode ? rawResult.text : stripThinkingProse(rawResult.text),
+        },
+        failoverEvents,
+      };
+    } catch (err) {
+      lastError = err;
+      const msg = scrubSecrets(err instanceof Error ? err.message : String(err));
+      failoverEvents.push(`${cfg.provider} failed (${msg.slice(0, 120)})`);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All configured LLM providers failed.');
 }
 
 export function isTruncatedFinishReason(reason: string | null | undefined): boolean {

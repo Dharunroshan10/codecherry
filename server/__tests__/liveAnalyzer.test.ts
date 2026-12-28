@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { describe, it } from 'node:test';
+import { answerGroundedChatFromReport } from '../chat/groundedChat.ts';
+import { createApp } from '../index.ts';
+import { runLiveAnalysisStream } from '../pipeline/liveAnalyzer.ts';
+import { signAuthJwt } from '../security/authz.ts';
+
+describe('Live AI Analyzer & Serverless Engine Suite', () => {
+  it('analyzes multi-file project structure, AST graph, Mermaid, and real findings (zero-LLM safe)', async () => {
+    const prevGemini = process.env.GOOGLE_API_KEY;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    const events: Array<Record<string, unknown>> = [];
+    try {
+      const { report, chunks } = await runLiveAnalysisStream({
+        userId: '11111111-1111-4111-8111-111111111111',
+        input: {
+          kind: 'folder',
+          sourceLabel: 'sample-saas',
+          depth: 'deep',
+          files: [
+            {
+              path: 'package.json',
+              content: JSON.stringify({
+                name: 'sample-saas',
+                dependencies: { react: '^19.0.0', express: '^5.0.0', stripe: '^17.0.0' },
+              }),
+            },
+            {
+              path: 'supabase/migrations/0001_customers.sql',
+              content:
+                'CREATE TABLE customers (id uuid PRIMARY KEY, email text);\nCREATE POLICY open_all ON customers FOR SELECT USING (true);',
+            },
+            {
+              path: 'server/webhook.ts',
+              content:
+                'export async function handleStripeWebhook(req: any) {\n  const event = JSON.parse(req.body);\n  return event.type;\n}\n',
+            },
+            {
+              path: 'src/App.tsx',
+              content:
+                'import React from "react";\nexport function App() { return <div>Hello</div>; }\n',
+            },
+          ],
+        },
+        emit: (ev) => events.push(ev as Record<string, unknown>),
+      });
+
+      assert.equal(report.filesScanned, 4);
+      assert.ok(report.architectureOverview, 'Must return architectureOverview');
+      assert.ok(report.architectureOverview!.techStack.includes('React'));
+      assert.ok(report.architectureOverview!.techStack.includes('Express'));
+      assert.ok(report.architectureOverview!.fileTree.length === 4);
+      assert.ok(report.architectureMermaid && report.architectureMermaid.includes('flowchart'));
+      assert.ok(report.findings.length >= 1, 'Should detect permissive RLS / real finding');
+      assert.ok(chunks.length >= 2, 'Should produce AST chunks for grounded chat');
+      assert.ok(events.some((e) => e.type === 'complete'), 'Must emit complete SSE event');
+    } finally {
+      if (prevGemini !== undefined) process.env.GOOGLE_API_KEY = prevGemini;
+      if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
+      if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+
+  it('handles clean zero-hit codebase gracefully without inventing findings', async () => {
+    const prevGemini = process.env.GOOGLE_API_KEY;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    try {
+      const { report, chunks } = await runLiveAnalysisStream({
+        userId: '11111111-1111-4111-8111-111111111111',
+        input: {
+          kind: 'snippet',
+          sourceLabel: 'clean-helper',
+          depth: 'deep',
+          files: [
+            {
+              path: 'src/math.ts',
+              content: 'export function addNumbers(a: number, b: number): number {\n  return a + b;\n}\n',
+            },
+          ],
+        },
+        emit: () => undefined,
+      });
+
+      assert.equal(report.filesScanned, 1);
+      assert.ok(report.architectureOverview?.projectSummary.includes('clean-helper'));
+      assert.equal(report.findings.filter((f) => f.severity === 'CRITICAL').length, 0);
+
+      // Grounded chat refuses unseen file paths
+      const refusal = await answerGroundedChatFromReport({
+        report,
+        chunks,
+        question: 'What bugs are in src/secret_billing.ts?',
+      });
+      assert.ok(refusal.unseenFilesRefused.includes('src/secret_billing.ts'));
+      assert.equal(refusal.grounded, true);
+    } finally {
+      if (prevGemini !== undefined) process.env.GOOGLE_API_KEY = prevGemini;
+      if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
+      if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+
+  it('streams SSE events from POST /api/analyze and answers via POST /api/chat', async () => {
+    const prevGemini = process.env.GOOGLE_API_KEY;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    const { app, close } = createApp({ dbPath: ':memory:' });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const apiBase = `http://127.0.0.1:${addr.port}`;
+    const jwt = signAuthJwt({ sub: '44444444-4444-4444-8444-444444444444' });
+
+    try {
+      const analyzeRes = await fetch(`${apiBase}/api/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${jwt}`,
+        },
+        body: JSON.stringify({
+          kind: 'snippet',
+          sourceLabel: 'api-route-check',
+          depth: 'deep',
+          files: [
+            {
+              path: 'api/users.ts',
+              content:
+                'export async function getUser(req: any, db: any) {\n  return db.query(`SELECT * FROM users WHERE id = ${req.query.id}`);\n}\n',
+            },
+          ],
+        }),
+      });
+
+      assert.equal(analyzeRes.status, 200);
+      assert.ok((analyzeRes.headers.get('content-type') || '').includes('text/event-stream'));
+      const sseText = await analyzeRes.text();
+      assert.ok(sseText.includes('"type":"stage"'));
+      assert.ok(sseText.includes('"type":"complete"'));
+
+      const completeLine = sseText
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => JSON.parse(l.slice(5).trim()) as { type: string; report?: { id: string } })
+        .find((ev) => ev.type === 'complete');
+      assert.ok(completeLine?.report?.id);
+
+      const chatRes = await fetch(`${apiBase}/api/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${jwt}`,
+        },
+        body: JSON.stringify({
+          auditId: completeLine!.report!.id,
+          question: 'Explain the SQL issue in api/users.ts',
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const chatJson = (await chatRes.json()) as { answer: string; grounded: boolean };
+      assert.equal(chatJson.grounded, true);
+      assert.ok(chatJson.answer.includes('api/users.ts'));
+    } finally {
+      await close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (prevGemini !== undefined) process.env.GOOGLE_API_KEY = prevGemini;
+      if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
+      if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+});

@@ -32,6 +32,8 @@ export function ScorecardSummary({
   const [promptOpen, setPromptOpen] = useState(false);
   const [walkOpen, setWalkOpen] = useState(false);
   const [archOpen, setArchOpen] = useState(true);
+  const [overviewOpen, setOverviewOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(false);
 
   const allPromptsText = buildAllPromptsText(scan);
   const riskLabel =
@@ -85,11 +87,13 @@ export function ScorecardSummary({
               {(scan.suppressedCount ?? 0) > 0
                 ? ` · ${scan.suppressedCount} suppressed`
                 : ''}
-              {scan.planTier === 'free'
-                ? ' · Layer 1 ($0 AI)'
-                : scan.llmTelemetry?.llmStatus === 'live'
-                  ? ' · Layer 2 AI Verified'
-                  : ''}
+              {scan.llmTelemetry?.llmStatus === 'live'
+                ? ` · AI Verified (${scan.llmTelemetry.reasoningModel || scan.llmTelemetry.provider})`
+                : scan.llmTelemetry?.llmStatus === 'fallback_no_key'
+                  ? ' · Static + AST (no LLM key)'
+                  : scan.planTier === 'free'
+                    ? ' · Layer 1 ($0 AI)'
+                    : ''}
               {scan.totalFixUsd > 0 ? ` · Est. fix $${scan.totalFixUsd}` : ''}
             </p>
           </div>
@@ -133,6 +137,94 @@ export function ScorecardSummary({
           )}
         </div>
       </div>
+
+      {/* AI Codebase & File Structure Overview */}
+      {scan.architectureOverview && (
+        <div className="summary-disclosure">
+          <button
+            type="button"
+            className="summary-disclosure__trigger"
+            aria-expanded={overviewOpen}
+            onClick={() => setOverviewOpen((p) => !p)}
+          >
+            <span className="summary-disclosure__left">
+              <ChevronRight
+                size={15}
+                strokeWidth={2}
+                className={`summary-disclosure__chev ${overviewOpen ? 'summary-disclosure__chev--open' : ''}`}
+                aria-hidden="true"
+              />
+              <FileCode2 size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>AI Codebase &amp; Structure Overview</span>
+            </span>
+            <span className="summary-card__meta">
+              {scan.architectureOverview.techStack.slice(0, 3).join(' · ') ||
+                `${scan.architectureOverview.fileTree.length} paths`}
+            </span>
+          </button>
+
+          <div
+            className={`collapse-grid ${overviewOpen ? 'collapse-grid--open' : ''}`}
+            aria-hidden={!overviewOpen}
+          >
+            <div className="collapse-grid__inner">
+              <div className="summary-disclosure__body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <p style={{ fontSize: '0.86rem', color: 'var(--text-body)', lineHeight: 1.55 }}>
+                  {scan.architectureOverview.projectSummary}
+                </p>
+
+                {scan.architectureOverview.techStack.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {scan.architectureOverview.techStack.map((tech) => (
+                      <span
+                        key={tech}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '0.72rem',
+                          border: '1px solid var(--border-default)',
+                          background: 'var(--bg-surface-elevated)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {tech}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {scan.architectureOverview.structureNotes.length > 0 && (
+                  <ul style={{ paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {scan.architectureOverview.structureNotes.map((note, idx) => (
+                      <li key={idx}>{note}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {scan.architectureOverview.fileTree.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      className="copy-btn copy-btn--ghost"
+                      style={{ fontSize: '0.74rem', padding: '4px 10px' }}
+                      onClick={() => setTreeOpen((t) => !t)}
+                    >
+                      {treeOpen
+                        ? 'Hide file tree'
+                        : `Inspect file tree (${scan.architectureOverview.fileTree.length} paths)`}
+                    </button>
+                    {treeOpen && (
+                      <pre className="prompt-panel__text" style={{ marginTop: '8px', maxHeight: '190px', overflow: 'auto', fontSize: '0.73rem' }}>
+                        {scan.architectureOverview.fileTree.slice(0, 120).join('\n')}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CodeRabbit-style Findings bulleted index */}
       <div className="summary-card__section">

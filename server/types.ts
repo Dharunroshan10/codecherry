@@ -367,6 +367,14 @@ export interface AuditEventPayload {
   timestamp: string;
 }
 
+export interface ArchitectureOverview {
+  projectSummary: string;
+  techStack: string[];
+  structureNotes: string[];
+  fileTree: string[];
+  entrypoints: string[];
+}
+
 export interface AuditReport {
   id: string;
   userId?: string;
@@ -390,6 +398,7 @@ export interface AuditReport {
   mergeRiskScore: number;
   blastRadiusSummary?: BlastRadiusSummary | null;
   architectureMermaid?: string;
+  architectureOverview?: ArchitectureOverview | null;
   repoRulesLoaded?: string[];
   suppressedCount?: number;
   unreachableFilteredCount?: number;
@@ -428,4 +437,6 @@ export interface ChatResponse {
   grounded: boolean;
   unseenFilesRefused: string[];
   llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+  model?: string | null;
+  provider?: string | null;
 }

@@ -1,4 +1,5 @@
 import type {
+  ArchitectureOverview,
   BlastRadiusSummary,
   ChatCitation,
   DismissedRuleRecord,
@@ -14,6 +15,7 @@ import type {
 
 export interface EngineHealth {
   ok: boolean;
+  runtime?: string;
   queueBackend: string;
   indexBackend: string;
   dockerSandboxEnabled: boolean;
@@ -23,6 +25,7 @@ export interface EngineHealth {
   fastModel: string | null;
   reasoningModel: string | null;
   judgeModel?: string | null;
+  dbConfigured?: boolean;
 }
 
 export interface ServerAuditReport {
@@ -47,6 +50,7 @@ export interface ServerAuditReport {
   mergeRiskScore?: number;
   blastRadiusSummary?: BlastRadiusSummary | null;
   architectureMermaid?: string;
+  architectureOverview?: ArchitectureOverview | null;
   repoRulesLoaded?: string[];
   suppressedCount?: number;
   unreachableFilteredCount?: number;
@@ -124,6 +128,7 @@ export function mapReportToScanSummary(
     mergeRiskScore: report.mergeRiskScore ?? 0,
     blastRadiusSummary: report.blastRadiusSummary ?? null,
     architectureMermaid: report.architectureMermaid ?? '',
+    architectureOverview: report.architectureOverview ?? null,
     repoRulesLoaded: report.repoRulesLoaded ?? [],
     suppressedCount: report.suppressedCount ?? 0,
     unreachableFilteredCount: report.unreachableFilteredCount ?? 0,
@@ -423,6 +428,122 @@ export function streamAuditEvents(
       reject(new Error('Lost SSE stream connection to auditing engine.'));
     };
   });
+}
+
+export interface LiveAnalyzeRequest {
+  kind: 'github' | 'url' | 'files' | 'folder' | 'snippet';
+  repoUrl?: string;
+  gitRef?: string;
+  url?: string;
+  ownershipToken?: string;
+  sourceLabel?: string;
+  depth: ScanDepth;
+  targetTool?: 'cursor' | 'lovable' | 'bolt' | 'replit';
+  fileTree?: string[];
+  files?: Array<{ path: string; content: string }>;
+}
+
+export async function streamLiveAnalyze(
+  payload: LiveAnalyzeRequest,
+  onEvent: (event: AuditStreamEvent) => void,
+): Promise<ServerAuditReport> {
+  const res = await apiFetch('/api/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let message = `Live analysis failed (HTTP ${res.status}).`;
+    try {
+      const errJson = (await res.json()) as { error?: string };
+      if (errJson.error) message = errJson.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message);
+  }
+
+  if (!res.body) {
+    throw new Error('Streaming response body unavailable.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalReport: ServerAuditReport | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let sepIdx: number;
+    while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+      const rawBlock = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      const dataLine = rawBlock
+        .split('\n')
+        .find((line) => line.startsWith('data:'));
+      if (!dataLine) continue;
+      const jsonText = dataLine.slice(5).trim();
+      if (!jsonText) continue;
+
+      let parsed: AuditStreamEvent;
+      try {
+        parsed = JSON.parse(jsonText) as AuditStreamEvent;
+      } catch {
+        continue;
+      }
+      onEvent(parsed);
+      if (parsed.type === 'complete' && parsed.report) {
+        finalReport = parsed.report;
+      } else if (parsed.type === 'error') {
+        throw new Error(parsed.error || 'Analysis failed on server.');
+      }
+    }
+  }
+
+  if (!finalReport) {
+    throw new Error('Stream ended before analysis report was received.');
+  }
+  return finalReport;
+}
+
+export async function askLiveChat(params: {
+  auditId?: string | null;
+  question: string;
+  report?: ScanSummary | null;
+}): Promise<{
+  answer: string;
+  citations: ChatCitation[];
+  grounded: boolean;
+  unseenFilesRefused: string[];
+  llmStatus?: 'live' | 'fallback_no_key' | 'fallback_error';
+  model?: string | null;
+  provider?: string | null;
+}> {
+  const res = await apiFetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      auditId: params.auditId ?? undefined,
+      question: params.question,
+      report: params.report ?? undefined,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Live chat returned HTTP ${res.status}`);
+  }
+  return (await res.json()) as {
+    answer: string;
+    citations: ChatCitation[];
+    grounded: boolean;
+    unseenFilesRefused: string[];
+    llmStatus?: 'live' | 'fallback_no_key' | 'fallback_error';
+    model?: string | null;
+    provider?: string | null;
+  };
 }
 
 export async function askGroundedChat(

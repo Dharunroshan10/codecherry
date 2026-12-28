@@ -159,6 +159,14 @@ export interface SecurityFinding {
   isAiSlop?: boolean;
 }
 
+export interface ArchitectureOverview {
+  projectSummary: string;
+  techStack: string[];
+  structureNotes: string[];
+  fileTree: string[];
+  entrypoints: string[];
+}
+
 export interface ScanSummary {
   id: string;
   auditId?: string;
@@ -187,6 +195,7 @@ export interface ScanSummary {
   mergeRiskScore?: number;
   blastRadiusSummary?: BlastRadiusSummary | null;
   architectureMermaid?: string;
+  architectureOverview?: ArchitectureOverview | null;
   repoRulesLoaded?: string[];
   suppressedCount?: number;
   unreachableFilteredCount?: number;

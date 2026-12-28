@@ -1,0 +1,358 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { assertSafeExternalUrl, safeFetch } from '../security/ssrfGuard.ts';
+import type { CollectedFile, ManifestFile, SkippedBreakdown } from '../types.ts';
+
+export interface ParsedGitHubRepo {
+  owner: string;
+  repo: string;
+  ref?: string;
+}
+
+export interface GitHubApiFetchResult {
+  repoId: string;
+  commitSha: string;
+  branch: string;
+  sourceLabel: string;
+  files: CollectedFile[];
+  manifests: ManifestFile[];
+  fileTree: string[];
+  skipped: SkippedBreakdown;
+  isPartial: boolean;
+}
+
+const SKIP_DIR_RE =
+  /(^|\/)(node_modules|\.git|dist|build|\.next|\.nuxt|out|coverage|vendor|__pycache__|\.venv|venv|\.turbo|\.vercel|\.cache)(\/|$)/i;
+
+const BINARY_EXT_RE =
+  /\.(png|jpe?g|gif|webp|avif|ico|svg|pdf|zip|tar|gz|tgz|rar|7z|woff2?|ttf|eot|otf|mp[34]|wav|webm|mov|avi|exe|dll|so|dylib|bin|class|jar|wasm|sqlite3?|db|pyc|pyo|map)$/i;
+
+const LOCKFILE_RE =
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|Cargo\.lock|poetry\.lock|Gemfile\.lock|Pipfile\.lock)$/i;
+
+const SCANNABLE_EXT_RE =
+  /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|py|rb|go|rs|java|kt|cs|php|sql|prisma|graphql|gql|json|toml|ya?ml|xml|html|htm|css|scss|vue|svelte|astro|sh|bash|md|txt)$/i;
+
+const MANIFEST_RE =
+  /(^|\/)(package\.json|requirements\.txt|pyproject\.toml)$/i;
+
+function classifyManifestKind(p: string): ManifestFile['kind'] | null {
+  const base = path.posix.basename(p).toLowerCase();
+  if (base === 'package.json') return 'package.json';
+  if (base === 'requirements.txt') return 'requirements.txt';
+  if (base === 'pyproject.toml') return 'pyproject.toml';
+  return null;
+}
+
+export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubRepo | null {
+  const trimmed = rawUrl.trim();
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'github.com' && host !== 'www.github.com') return null;
+
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.length < 2) return null;
+  const owner = segments[0];
+  const repo = segments[1].replace(/\.git$/i, '');
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
+
+  let ref: string | undefined;
+  if (segments[2] === 'tree' && segments[3]) {
+    ref = decodeURIComponent(segments[3]);
+  }
+  return { owner, repo, ref };
+}
+
+function detectLanguage(filePath: string): string {
+  const ext = path.posix.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.ts':
+    case '.mts':
+    case '.cts':
+      return 'typescript';
+    case '.tsx':
+      return 'tsx';
+    case '.js':
+    case '.mjs':
+    case '.cjs':
+      return 'javascript';
+    case '.jsx':
+      return 'jsx';
+    case '.py':
+      return 'python';
+    case '.sql':
+      return 'sql';
+    case '.go':
+      return 'go';
+    case '.rs':
+      return 'rust';
+    case '.java':
+      return 'java';
+    case '.rb':
+      return 'ruby';
+    case '.php':
+      return 'php';
+    case '.json':
+      return 'json';
+    case '.yaml':
+    case '.yml':
+      return 'yaml';
+    case '.toml':
+      return 'toml';
+    case '.html':
+    case '.htm':
+      return 'html';
+    case '.css':
+    case '.scss':
+      return 'css';
+    case '.md':
+      return 'markdown';
+    case '.prisma':
+      return 'prisma';
+    default:
+      if (/(^|\/)\.env(\.|$)/i.test(filePath)) return 'dotenv';
+      return 'text';
+  }
+}
+
+function isScannableCodePath(p: string): boolean {
+  if (/(^|\/)\.env(\.|$)/i.test(p)) return true;
+  if (/(^|\/)(Dockerfile|Makefile|Procfile|AGENTS\.md|CLAUDE\.md)$/i.test(p)) return true;
+  return SCANNABLE_EXT_RE.test(p);
+}
+
+function filePriorityScore(p: string): number {
+  const lower = p.toLowerCase();
+  let score = 0;
+  if (MANIFEST_RE.test(lower)) score += 100;
+  if (lower === 'readme.md' || lower === 'agents.md' || lower === 'claude.md' || lower === 'vercel.json' || lower === 'next.config.ts' || lower === 'next.config.js' || lower === 'next.config.mjs' || lower === 'vite.config.ts') score += 90;
+  if (lower.endsWith('.sql') || lower.includes('schema') || lower.includes('migration') || lower.includes('prisma')) score += 88;
+  if (/(auth|login|oauth|session|jwt|middleware|security|webhook|stripe|payment|billing|razorpay|cors|ssrf|rls|permission|admin|secret|crypto)/i.test(lower)) score += 85;
+  if (/(^|\/)(api|server|routes?|controllers?|services?|functions?|supabase|backend|handlers?|lib)\//i.test(lower)) score += 70;
+  if (/(^|\/)(app|pages|src)\//i.test(lower)) score += 50;
+  if (/(^|\/)(index|main|app|server|layout|route)\.(ts|tsx|js|jsx|py|go)$/i.test(lower)) score += 45;
+  if (lower.endsWith('.env') || lower.includes('.env.')) score += 92;
+  if (/\.(css|scss|md|txt)$/i.test(lower) && score < 50) score -= 20;
+  if (/__tests__|\.(test|spec)\./i.test(lower)) score -= 35;
+  // Slightly prefer shallower entry files over deeply nested helpers
+  const depth = lower.split('/').length;
+  score -= Math.min(12, depth);
+  return score;
+}
+
+function buildGitHubHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'CodeWhale-Security-Auditor/1.0',
+  };
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+/**
+ * Fetches a public GitHub repository's file tree and highest-signal source files
+ * purely via GitHub REST API + raw.githubusercontent.com (no local `git` binary needed).
+ * Safe for Vercel Serverless Functions and SSRF-protected via `safeFetch`.
+ */
+export async function fetchPublicGitHubRepoViaApi(params: {
+  repoUrl: string;
+  gitRef?: string;
+  maxFiles?: number;
+  maxTotalBytes?: number;
+}): Promise<GitHubApiFetchResult> {
+  const parsed = parseGitHubRepoUrl(params.repoUrl);
+  if (!parsed) {
+    throw new Error('Invalid GitHub repository URL. Expected https://github.com/owner/repo.');
+  }
+
+  const maxFiles = Math.max(10, Math.min(120, params.maxFiles ?? 90));
+  const maxTotalBytes = params.maxTotalBytes ?? 2_200_000;
+  const maxSingleFileBytes = 250_000;
+
+  const repoApiUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
+  await assertSafeExternalUrl(repoApiUrl);
+  const { response: repoRes } = await safeFetch(
+    repoApiUrl,
+    { headers: buildGitHubHeaders() },
+    { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: 1_000_000 },
+  );
+
+  if (repoRes.status === 404) {
+    throw new Error(`Repository ${parsed.owner}/${parsed.repo} not found or is private.`);
+  }
+  if (repoRes.status === 403 || repoRes.status === 429) {
+    throw new Error('GitHub API rate limit reached. Try again shortly or upload your project folder.');
+  }
+  if (!repoRes.ok) {
+    throw new Error(`GitHub API returned HTTP ${repoRes.status} for ${parsed.owner}/${parsed.repo}.`);
+  }
+
+  const repoMeta = (await repoRes.json()) as {
+    default_branch?: string;
+    full_name?: string;
+  };
+  const branch = params.gitRef?.trim() || parsed.ref || repoMeta.default_branch || 'main';
+
+  const treeApiUrl = `${repoApiUrl}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
+  const { response: treeRes } = await safeFetch(
+    treeApiUrl,
+    { headers: buildGitHubHeaders() },
+    { timeoutMs: 9000, maxRedirects: 2, maxBodyBytes: 4_500_000 },
+  );
+
+  if (!treeRes.ok) {
+    throw new Error(`Unable to read repository file tree on branch "${branch}" (HTTP ${treeRes.status}).`);
+  }
+
+  const treeData = (await treeRes.json()) as {
+    sha?: string;
+    truncated?: boolean;
+    tree?: Array<{ path?: string; type?: string; size?: number }>;
+  };
+
+  const rawEntries = treeData.tree ?? [];
+  const skipped: SkippedBreakdown = {
+    gitignore: 0,
+    lockfile: 0,
+    vendored: 0,
+    binary: 0,
+    minified: 0,
+    oversized: 0,
+    capExceeded: 0,
+  };
+
+  const fileTree: string[] = [];
+  const candidates: Array<{ path: string; size: number; priority: number }> = [];
+
+  for (const item of rawEntries) {
+    if (item.type !== 'blob' || !item.path) continue;
+    const rel = item.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (SKIP_DIR_RE.test(rel)) {
+      skipped.vendored++;
+      continue;
+    }
+
+    if (fileTree.length < 400) {
+      fileTree.push(rel);
+    }
+
+    if (LOCKFILE_RE.test(rel)) {
+      skipped.lockfile++;
+      continue;
+    }
+    if (BINARY_EXT_RE.test(rel)) {
+      skipped.binary++;
+      continue;
+    }
+    if (/\.min\.(js|css)$/i.test(rel)) {
+      skipped.minified++;
+      continue;
+    }
+    if (!isScannableCodePath(rel)) {
+      skipped.gitignore++;
+      continue;
+    }
+    const size = item.size ?? 0;
+    if (size > maxSingleFileBytes) {
+      skipped.oversized++;
+      continue;
+    }
+
+    candidates.push({
+      path: rel,
+      size,
+      priority: filePriorityScore(rel),
+    });
+  }
+
+  candidates.sort((a, b) => b.priority - a.priority || a.path.localeCompare(b.path));
+  const selected = candidates.slice(0, maxFiles);
+  if (candidates.length > selected.length) {
+    skipped.capExceeded += candidates.length - selected.length;
+  }
+
+  const commitSha = treeData.sha?.trim() || branch;
+  const files: CollectedFile[] = [];
+  const manifests: ManifestFile[] = [];
+  let totalBytes = 0;
+
+  const CONCURRENCY = 8;
+  for (let i = 0; i < selected.length; i += CONCURRENCY) {
+    if (totalBytes >= maxTotalBytes) {
+      skipped.capExceeded += selected.length - i;
+      break;
+    }
+    const batch = selected.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        const encodedPath = item.path
+          .split('/')
+          .map((seg) => encodeURIComponent(seg))
+          .join('/');
+        const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+        try {
+          const { response } = await safeFetch(
+            rawUrl,
+            { headers: { 'User-Agent': 'CodeWhale-Security-Auditor/1.0' } },
+            { timeoutMs: 7000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
+          );
+          if (!response.ok) return null;
+          const content = await response.text();
+          if (content.includes('\u0000')) return null; // binary guard
+          return { path: item.path, content };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    for (const r of results) {
+      if (!r) continue;
+      const bytes = Buffer.byteLength(r.content, 'utf8');
+      if (bytes > maxSingleFileBytes) {
+        skipped.oversized++;
+        continue;
+      }
+      if (totalBytes + bytes > maxTotalBytes && files.length > 0) {
+        skipped.capExceeded++;
+        continue;
+      }
+      totalBytes += bytes;
+      const lines = r.content.split(/\r?\n/).length;
+      const sha256 = crypto.createHash('sha256').update(r.content).digest('hex');
+      files.push({
+        path: r.path,
+        content: r.content,
+        sha256,
+        bytes,
+        lines,
+        language: detectLanguage(r.path),
+      });
+      const manifestKind = classifyManifestKind(r.path);
+      if (manifestKind) {
+        manifests.push({ path: r.path, content: r.content, kind: manifestKind });
+      }
+    }
+  }
+
+  return {
+    repoId: `github.com/${parsed.owner}/${parsed.repo}`,
+    commitSha,
+    branch,
+    sourceLabel: repoMeta.full_name || `${parsed.owner}/${parsed.repo}`,
+    files,
+    manifests,
+    fileTree,
+    skipped,
+    isPartial: Boolean(treeData.truncated || skipped.capExceeded > 0),
+  };
+}

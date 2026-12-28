@@ -1,7 +1,11 @@
 import { searchHybrid } from '../stage2/indexStore.ts';
-import { callRoutedLlm, detectLlmConfig } from '../stage4/llmRouter.ts';
+import {
+  callRoutedLlmWithFailover,
+  detectLlmConfig,
+  resolveAllLlmProviders,
+} from '../stage4/llmRouter.ts';
 import type { AuditDatabase } from '../storage/database.ts';
-import type { ChatCitation, ChatResponse } from '../types.ts';
+import type { AuditReport, ChatCitation, ChatResponse, CodeChunk } from '../types.ts';
 
 function extractMentionedFilePaths(question: string): string[] {
   const re = /(?:^|[\s"'`(])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|[a-zA-Z0-9_-]+\.(?:ts|tsx|js|jsx|py|sql|env|json|yaml|yml|go|php))\b/g;
@@ -13,35 +17,96 @@ function extractMentionedFilePaths(question: string): string[] {
   return [...matches];
 }
 
-export async function answerGroundedQuestion(params: {
-  db: AuditDatabase;
-  auditId: string;
+function scoreChunksInMemory(
+  chunks: CodeChunk[],
+  question: string,
+  topK = 6,
+): Array<{ chunk: CodeChunk; score: number }> {
+  if (chunks.length === 0) return [];
+  const terms = [...new Set(question.toLowerCase().split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 2))];
+  if (terms.length === 0) {
+    return chunks.slice(0, topK).map((chunk) => ({ chunk, score: 0.5 }));
+  }
+
+  const scored = chunks.map((chunk) => {
+    const hay = `${chunk.file} ${chunk.symbolName ?? ''} ${chunk.content}`.toLowerCase();
+    let score = 0;
+    for (const term of terms) {
+      if (chunk.file.toLowerCase().includes(term)) score += 3;
+      if ((chunk.symbolName ?? '').toLowerCase().includes(term)) score += 2.5;
+      if (hay.includes(term)) score += 1;
+    }
+    return { chunk, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.filter((s) => s.score > 0).slice(0, topK);
+}
+
+/**
+ * Shared grounded AI chat usable in BOTH Vercel Serverless (Postgres chunks) and local Express (SQLite index).
+ * Always uses Gemini primary -> NVIDIA failover and grounds every claim in the real fileTree, findings, and code chunks.
+ */
+export async function answerGroundedChatFromReport(params: {
+  report: AuditReport | null;
+  chunks: CodeChunk[];
   question: string;
 }): Promise<ChatResponse> {
-  const report = params.db.getReport(params.auditId);
+  const { report, chunks, question } = params;
+
   if (!report) {
+    const providers = resolveAllLlmProviders();
+    if (providers.length > 0) {
+      try {
+        const { result } = await callRoutedLlmWithFailover({
+          tier: 'fast',
+          providers,
+          maxTokens: 600,
+          timeoutMs: 14_000,
+          temperature: 0.2,
+          system:
+            'You are CodeWhale, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
+          prompt: question,
+        });
+        return {
+          answer: result.text.trim(),
+          citations: [],
+          grounded: true,
+          unseenFilesRefused: [],
+          llmStatus: 'live',
+          model: result.model,
+          provider: result.provider,
+        };
+      } catch {
+        // Fall through to static hint
+      }
+    }
     return {
-      answer: 'I could not find that audit run in storage. Start a scan first so I can cite real files and findings.',
+      answer:
+        'Upload a code folder, attach files, paste a public GitHub repo URL (like `https://github.com/owner/repo`), or paste a web link first — I’ll analyze the file structure, rank every issue, and answer questions grounded in your code.',
       citations: [],
       grounded: false,
       unseenFilesRefused: [],
-      llmStatus: 'fallback_no_key',
+      llmStatus: providers.length === 0 ? 'fallback_no_key' : 'fallback_error',
     };
   }
 
-  const indexedFiles = params.db.getIndexedFiles(report.repoId, report.commitSha);
-  const mentioned = extractMentionedFilePaths(params.question);
-  const unseenFilesRefused = mentioned.filter((path) => {
-    if (indexedFiles.size === 0) return false;
-    if (indexedFiles.has(path)) return false;
-    const lower = path.toLowerCase();
-    for (const known of indexedFiles) {
+  const knownFiles = new Set<string>();
+  for (const p of report.architectureOverview?.fileTree ?? []) knownFiles.add(p);
+  for (const c of chunks) knownFiles.add(c.file);
+  for (const f of report.findings) knownFiles.add(f.file);
+
+  const mentioned = extractMentionedFilePaths(question);
+  const unseenFilesRefused = mentioned.filter((p) => {
+    if (knownFiles.size === 0) return false;
+    if (knownFiles.has(p)) return false;
+    const lower = p.toLowerCase();
+    for (const known of knownFiles) {
       if (known.toLowerCase().endsWith(lower)) return false;
     }
     return true;
   });
 
-  // Strict grounding: refuse ungrounded claims about unseen files
   if (unseenFilesRefused.length > 0) {
     return {
       answer: `I haven't seen **${unseenFilesRefused.join(', ')}** in this indexed audit (${report.sourceLabel} · ${report.filesScanned} files scanned), so I won't guess what's inside it. Ask about an indexed file or re-run the scan with that file included.`,
@@ -52,7 +117,7 @@ export async function answerGroundedQuestion(params: {
     };
   }
 
-  const hits = searchHybrid(params.db, report.repoId, report.commitSha, params.question, 6);
+  const hits = scoreChunksInMemory(chunks, question, 6);
   const citations: ChatCitation[] = hits.map((h) => ({
     file: h.chunk.file,
     startLine: h.chunk.startLine,
@@ -61,7 +126,7 @@ export async function answerGroundedQuestion(params: {
     score: h.score,
   }));
 
-  const qLower = params.question.toLowerCase();
+  const qLower = question.toLowerCase();
   const matchedFindings = report.findings.filter((f) => {
     const rankMatch = qLower.match(/#(\d+)/);
     if (rankMatch && f.rank === Number(rankMatch[1])) return true;
@@ -73,22 +138,26 @@ export async function answerGroundedQuestion(params: {
   });
 
   const relevantFindings =
-    matchedFindings.length > 0 ? matchedFindings.slice(0, 4) : report.findings.slice(0, 4);
+    matchedFindings.length > 0 ? matchedFindings.slice(0, 5) : report.findings.slice(0, 5);
 
-  const llmConfig = detectLlmConfig();
-  if (llmConfig.provider !== 'none') {
+  const providers = resolveAllLlmProviders();
+  if (providers.length > 0) {
     try {
-      const res = await callRoutedLlm({
+      const { result } = await callRoutedLlmWithFailover({
         tier: 'fast',
-        config: llmConfig,
-        maxTokens: 750,
-        timeoutMs: 12_000,
+        providers,
+        maxTokens: 900,
+        timeoutMs: 18_000,
+        temperature: 0.15,
         system:
-          'You are CodeWhale, a grounded application security assistant for non-technical founders. Answer strictly using the provided findings and AST code chunks. Every factual claim must cite exact `file:line`. If the answer is not in the provided context, say so clearly and refuse to guess.',
+          'You are CodeWhale, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.',
         prompt: JSON.stringify({
-          question: params.question,
+          question,
           repo: report.sourceLabel,
           score: report.score,
+          mergeRiskScore: report.mergeRiskScore,
+          filesScanned: report.filesScanned,
+          architectureOverview: report.architectureOverview ?? null,
           findings: relevantFindings.map((f) => ({
             rank: f.rank,
             severity: f.severity,
@@ -97,31 +166,37 @@ export async function answerGroundedQuestion(params: {
             line: f.line,
             summary: f.summary,
             evidence: f.evidence,
-            verificationStatus: f.verificationStatus,
+            fixEstimateUsd: f.fixEstimateUsd,
+            fixPrompt: f.fixPrompt.slice(0, 600),
           })),
           codeChunks: hits.slice(0, 5).map((h) => ({
             file: h.chunk.file,
             lines: `${h.chunk.startLine}-${h.chunk.endLine}`,
             symbol: h.chunk.symbolName,
-            content: h.chunk.content.slice(0, 900),
+            content: h.chunk.content.slice(0, 950),
           })),
         }),
       });
 
       return {
-        answer: res.text.trim(),
+        answer: result.text.trim(),
         citations,
         grounded: true,
         unseenFilesRefused: [],
         llmStatus: 'live',
+        model: result.model,
+        provider: result.provider,
       };
     } catch {
-      // fall through to deterministic grounded answer
+      // Fall through to deterministic grounded answer
     }
   }
 
   // Deterministic grounded reply with mandatory file:line citations
   const lines: string[] = [];
+  if (report.architectureOverview?.projectSummary) {
+    lines.push(report.architectureOverview.projectSummary);
+  }
   if (relevantFindings.length > 0) {
     lines.push(
       `Based on **${report.sourceLabel}** (score **${report.score}/100**, ${report.filesScanned} files scanned):`,
@@ -152,6 +227,25 @@ export async function answerGroundedQuestion(params: {
     citations,
     grounded: true,
     unseenFilesRefused: [],
-    llmStatus: llmConfig.provider === 'none' ? 'fallback_no_key' : 'fallback_error',
+    llmStatus: providers.length === 0 ? 'fallback_no_key' : 'fallback_error',
   };
+}
+
+export async function answerGroundedQuestion(params: {
+  db: AuditDatabase;
+  auditId: string;
+  question: string;
+}): Promise<ChatResponse> {
+  const report = params.db.getReport(params.auditId);
+  if (!report) {
+    return answerGroundedChatFromReport({ report: null, chunks: [], question: params.question });
+  }
+
+  const hits = searchHybrid(params.db, report.repoId, report.commitSha, params.question, 6);
+  const chunks = hits.map((h) => h.chunk);
+  return answerGroundedChatFromReport({
+    report,
+    chunks,
+    question: params.question,
+  });
 }

@@ -40,6 +40,33 @@ export default async function handler(
     return;
   }
 
+  // Compatibility shims for frontend apiFetch session bootstrap & logout (prevents noisy 404s on Vercel)
+  if (pathname === '/api/auth/session') {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ ok: true, provider: 'better-auth' }));
+    return;
+  }
+
+  if (pathname === '/api/auth/logout') {
+    const isProd = process.env.NODE_ENV === 'production';
+    res.statusCode = 200;
+    res.setHeader(
+      'Set-Cookie',
+      [
+        'cw_anon_uid=',
+        'Path=/',
+        'HttpOnly',
+        'SameSite=Lax',
+        'Max-Age=0',
+        ...(isProd ? ['Secure'] : []),
+      ].join('; '),
+    );
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
   try {
     // Ensure req.url retains the full /api/auth/... path for Better Auth
     if (!req.url?.startsWith('/api/auth')) {

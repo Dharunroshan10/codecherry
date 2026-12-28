@@ -1,8 +1,18 @@
 {
-  "rewrites": [
-    {
-      "source": "/api/auth/:path*",
-      "destination": "/api/auth"
+  "functions": {
+    "api/auth.ts": {
+      "maxDuration": 30
+    },
+    "api/engine.ts": {
+      "maxDuration": 60
     }
+  },
+  "rewrites": [
+    { "source": "/api/auth/:path*", "destination": "/api/auth" },
+    { "source": "/api/health", "destination": "/api/engine" },
+    { "source": "/api/analyze", "destination": "/api/engine" },
+    { "source": "/api/chat", "destination": "/api/engine" },
+    { "source": "/api/audits", "destination": "/api/engine" },
+    { "source": "/api/audits/:path*", "destination": "/api/engine" }
   ]
 }

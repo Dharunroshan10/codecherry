@@ -1,0 +1,491 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
+import { scrubSecrets } from '../security/logScrubber.ts';
+import { assertSafeExternalUrl } from '../security/ssrfGuard.ts';
+import { computeEntrypointReachability, scanForAiSlop } from '../stage1/aiSlopAndReachability.ts';
+import { scanDependencies } from '../stage1/dependencyScanner.ts';
+import { scanFileForSast } from '../stage1/sastScanner.ts';
+import { scanFileForSecrets } from '../stage1/secretScanner.ts';
+import { parseFileAst } from '../stage2/astParser.ts';
+import {
+  buildWholeCodebaseGraph,
+  classifySemanticStack,
+  computeFindingRiskScore,
+} from '../stage2/blastRadius.ts';
+import { chunkFileByAst } from '../stage2/chunker.ts';
+import { correlateRuntimeToStatic } from '../stage3/correlator.ts';
+import { runStage3WebProber } from '../stage3/webProber.ts';
+import { analyzeCodebaseWithAi } from '../stage4/codebaseAnalyzer.ts';
+import { detectLlmConfig } from '../stage4/llmRouter.ts';
+import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
+import { saveServerlessAudit } from '../storage/pgAuditStore.ts';
+import type {
+  AuditEventPayload,
+  AuditMode,
+  AuditReport,
+  CodeChunk,
+  CodeEdge,
+  CodeSymbol,
+  CollectedFile,
+  LlmTelemetry,
+  ManifestFile,
+  NormalizedFinding,
+  ScanDepth,
+  SkippedBreakdown,
+} from '../types.ts';
+
+export interface LiveAnalyzeInput {
+  kind: 'github' | 'url' | 'files' | 'folder' | 'snippet';
+  repoUrl?: string;
+  gitRef?: string;
+  url?: string;
+  ownershipToken?: string;
+  sourceLabel?: string;
+  depth?: ScanDepth;
+  targetTool?: 'cursor' | 'lovable' | 'bolt' | 'replit';
+  fileTree?: string[];
+  files?: Array<{ path: string; content: string }>;
+  allowLoopbackForTest?: boolean;
+}
+
+function classifyManifestKind(p: string): ManifestFile['kind'] | null {
+  const base = path.posix.basename(p).toLowerCase();
+  if (base === 'package.json') return 'package.json';
+  if (base === 'requirements.txt') return 'requirements.txt';
+  if (base === 'pyproject.toml') return 'pyproject.toml';
+  return null;
+}
+
+function detectLanguage(filePath: string): string {
+  const ext = path.posix.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.ts':
+    case '.mts':
+    case '.cts':
+      return 'typescript';
+    case '.tsx':
+      return 'tsx';
+    case '.js':
+    case '.mjs':
+    case '.cjs':
+      return 'javascript';
+    case '.jsx':
+      return 'jsx';
+    case '.py':
+      return 'python';
+    case '.sql':
+      return 'sql';
+    case '.go':
+      return 'go';
+    case '.rs':
+      return 'rust';
+    case '.java':
+      return 'java';
+    case '.rb':
+      return 'ruby';
+    case '.php':
+      return 'php';
+    case '.json':
+      return 'json';
+    case '.yaml':
+    case '.yml':
+      return 'yaml';
+    case '.toml':
+      return 'toml';
+    case '.html':
+    case '.htm':
+      return 'html';
+    case '.css':
+    case '.scss':
+      return 'css';
+    case '.md':
+      return 'markdown';
+    case '.prisma':
+      return 'prisma';
+    default:
+      if (/(^|\/)\.env(\.|$)/i.test(filePath)) return 'dotenv';
+      return 'text';
+  }
+}
+
+function emptySkipped(): SkippedBreakdown {
+  return {
+    gitignore: 0,
+    lockfile: 0,
+    vendored: 0,
+    binary: 0,
+    minified: 0,
+    oversized: 0,
+    capExceeded: 0,
+  };
+}
+
+function normalizeUploadedFiles(
+  rawFiles: Array<{ path: string; content: string }>,
+): { files: CollectedFile[]; manifests: ManifestFile[] } {
+  const files: CollectedFile[] = [];
+  const manifests: ManifestFile[] = [];
+  const maxFiles = 120;
+  const maxFileBytes = 260_000;
+
+  for (const raw of rawFiles.slice(0, maxFiles)) {
+    const cleanPath = raw.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!cleanPath || typeof raw.content !== 'string') continue;
+    const size = Buffer.byteLength(raw.content, 'utf8');
+    if (size > maxFileBytes) continue;
+    const lines = raw.content.split(/\r?\n/).length;
+    const sha256 = crypto.createHash('sha256').update(raw.content).digest('hex');
+    files.push({
+      path: cleanPath,
+      content: raw.content,
+      sha256,
+      bytes: size,
+      lines,
+      language: detectLanguage(cleanPath),
+    });
+    const manifestKind = classifyManifestKind(cleanPath);
+    if (manifestKind) {
+      manifests.push({ path: cleanPath, content: raw.content, kind: manifestKind });
+    }
+  }
+
+  return { files, manifests };
+}
+
+/**
+ * Serverless-safe unified live auditing pipeline (zero node:sqlite, zero git CLI, zero BullMQ).
+ * Executes identically on Vercel Serverless Functions AND local Express.
+ */
+export async function runLiveAnalysisStream(params: {
+  auditId?: string;
+  userId: string;
+  input: LiveAnalyzeInput;
+  emit: (event: Omit<AuditEventPayload, 'seq' | 'auditId' | 'timestamp'>) => void;
+}): Promise<{ report: AuditReport; chunks: CodeChunk[] }> {
+  const auditId = params.auditId ?? crypto.randomUUID();
+  const depth: ScanDepth = params.input.depth ?? 'deep';
+  const targetTool = params.input.targetTool ?? 'cursor';
+  const createdAt = new Date().toISOString();
+
+  const llmConfig = detectLlmConfig();
+  const telemetry: LlmTelemetry = {
+    provider: llmConfig.provider,
+    fastModel: llmConfig.fastModel,
+    reasoningModel: llmConfig.reasoningModel,
+    judgeModel: llmConfig.judgeModel ?? null,
+    llmStatus: llmConfig.provider === 'none' ? 'fallback_no_key' : 'live',
+    pass1Calls: 0,
+    pass2Calls: 0,
+    pass3Calls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    notes: [],
+  };
+
+  let repoId = 'upload';
+  let commitSha = `scan-${Date.now()}`;
+  let sourceLabel = params.input.sourceLabel || 'Uploaded code';
+  let mode: AuditMode = params.input.kind === 'url' ? 'url' : 'full';
+  let repoUrl: string | null = params.input.repoUrl ?? null;
+  let targetUrl: string | null = params.input.url ?? null;
+  let files: CollectedFile[] = [];
+  let manifests: ManifestFile[] = [];
+  let fileTree: string[] = (params.input.fileTree ?? []).slice(0, 400);
+  let skipped = emptySkipped();
+  let isPartial = false;
+  const notes: string[] = [];
+
+  params.emit({
+    type: 'stage',
+    stage: 'ingestion',
+    label:
+      params.input.kind === 'github'
+        ? `Fetching repository tree & source files from GitHub...`
+        : params.input.kind === 'url'
+          ? `Validating target URL (${scrubSecrets(params.input.url || '')})...`
+          : `Preparing ${params.input.files?.length ?? 0} uploaded file(s)...`,
+    percent: 10,
+  });
+
+  if (params.input.kind === 'github') {
+    if (!params.input.repoUrl) {
+      throw new Error('GitHub repository URL is required.');
+    }
+    const fetched = await fetchPublicGitHubRepoViaApi({
+      repoUrl: params.input.repoUrl,
+      gitRef: params.input.gitRef,
+      maxFiles: depth === 'fast' ? 40 : 90,
+    });
+    repoId = fetched.repoId;
+    commitSha = fetched.commitSha;
+    sourceLabel = params.input.sourceLabel || fetched.sourceLabel;
+    files = fetched.files;
+    manifests = fetched.manifests;
+    fileTree = fetched.fileTree;
+    skipped = fetched.skipped;
+    isPartial = fetched.isPartial;
+    notes.push(
+      `Fetched ${files.length} prioritized source file(s) from ${fetched.sourceLabel} (branch: ${fetched.branch}, tree: ${fileTree.length} path(s)).`,
+    );
+  } else if (params.input.kind === 'url') {
+    if (!params.input.url) {
+      throw new Error('Target URL is required.');
+    }
+    const normalizedUrl = /^https?:\/\//i.test(params.input.url.trim())
+      ? params.input.url.trim()
+      : `https://${params.input.url.trim()}`;
+    await assertSafeExternalUrl(normalizedUrl, {
+      allowLoopbackForTest: params.input.allowLoopbackForTest,
+    });
+    targetUrl = normalizedUrl;
+    repoId = new URL(normalizedUrl).host;
+    sourceLabel = params.input.sourceLabel || normalizedUrl;
+  } else {
+    const rawFiles = params.input.files ?? [];
+    if (rawFiles.length === 0) {
+      throw new Error('No scannable files were provided.');
+    }
+    const norm = normalizeUploadedFiles(rawFiles);
+    files = norm.files;
+    manifests = norm.manifests;
+    if (fileTree.length === 0) {
+      fileTree = files.map((f) => f.path);
+    }
+    repoId = sourceLabel.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 64) || 'upload';
+    notes.push(`Loaded ${files.length} uploaded source file(s) for full static, AST, and AI review.`);
+  }
+
+  const linesScanned = files.reduce((sum, f) => sum + f.lines, 0);
+
+  // Stage 1 — Deterministic Secret, SAST, Dependency CVE & AI Slop Checks
+  const stage1Findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>> = [];
+  if (files.length > 0) {
+    params.emit({
+      type: 'progress',
+      stage: 'stage1',
+      label: `Stage 1: Scanning ${files.length} file(s) for secrets, SAST flaws & CVEs...`,
+      percent: 28,
+      filesScanned: 0,
+      totalFiles: files.length,
+    });
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const secretHits = scanFileForSecrets(file.path, file.content);
+      const sastHits = scanFileForSast(file.path, file.content, depth);
+      stage1Findings.push(...secretHits, ...sastHits);
+
+      if (i === files.length - 1 || i % 15 === 14) {
+        params.emit({
+          type: 'progress',
+          stage: 'stage1',
+          label: `Stage 1: Static scan (${i + 1}/${files.length} files)`,
+          percent: 28 + Math.round(((i + 1) / Math.max(1, files.length)) * 18),
+          filesScanned: i + 1,
+          totalFiles: files.length,
+          currentFile: file.path,
+        });
+      }
+    }
+
+    if (manifests.length > 0) {
+      const depScan = await scanDependencies(manifests, null);
+      stage1Findings.push(...depScan.findings);
+      notes.push(...depScan.notes);
+    }
+  }
+
+  // Stage 2 — AST Parsing, Chunking, Dependency Graph & Mermaid Diagram
+  const allSymbols: CodeSymbol[] = [];
+  const allEdges: CodeEdge[] = [];
+  const allChunks: CodeChunk[] = [];
+  if (files.length > 0) {
+    params.emit({
+      type: 'stage',
+      stage: 'stage2',
+      label: `Stage 2: Building AST symbol graph & architecture map (${files.length} files)...`,
+      percent: 52,
+      filesScanned: files.length,
+      totalFiles: files.length,
+    });
+
+    const knownPaths = new Set(files.map((f) => f.path));
+    for (const file of files) {
+      const ast = parseFileAst(file, knownPaths);
+      const chunks = chunkFileByAst(file, ast.symbols);
+      for (const s of ast.symbols) allSymbols.push({ ...s, repoId, commitSha });
+      for (const e of ast.edges) allEdges.push({ ...e, repoId, commitSha });
+      for (const c of chunks) allChunks.push({ ...c, repoId, commitSha });
+    }
+  }
+
+  // Stage 3 — Live URL DAST Probe (when a URL is provided)
+  let stage3Findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>> = [];
+  if (targetUrl) {
+    params.emit({
+      type: 'stage',
+      stage: 'stage3',
+      label: `Stage 3: Probing live site headers, cookies, CORS & JS bundles...`,
+      percent: 66,
+    });
+    const dast = await runStage3WebProber({
+      targetUrl,
+      ownershipToken: params.input.ownershipToken,
+      ssrfOptions: { allowLoopbackForTest: params.input.allowLoopbackForTest },
+    });
+    stage3Findings = correlateRuntimeToStatic(dast.findings, allSymbols);
+    notes.push(...dast.notes);
+    notes.push(`DAST crawled ${dast.pagesCrawled} page(s) and inspected ${dast.bundlesScanned} JS bundle(s).`);
+  }
+
+  // Deterministic AI Slop + Reachability + Blast Radius Graph
+  const slopFindings =
+    depth === 'fast' || files.length === 0
+      ? []
+      : scanForAiSlop({ files, symbols: allSymbols });
+
+  const reachMap = computeEntrypointReachability({
+    files,
+    symbols: allSymbols,
+    edges: allEdges,
+  });
+
+  const combinedDeterministic = [
+    ...stage1Findings,
+    ...slopFindings,
+    ...stage3Findings,
+  ].map((cand) => {
+    const reach = reachMap.get(cand.file);
+    return {
+      ...cand,
+      reachability:
+        cand.sourceStage === 'stage3_dast'
+          ? ('PUBLIC_ENTRYPOINT' as const)
+          : reach?.status ?? ('INTERNAL_REACHABLE' as const),
+      entryPoints:
+        cand.sourceStage === 'stage3_dast' ? [cand.file] : (reach?.entryPoints ?? []),
+    };
+  });
+
+  const graphResult = buildWholeCodebaseGraph({
+    files,
+    symbols: allSymbols,
+    edges: allEdges,
+    findings: combinedDeterministic,
+  });
+
+  // Stage 4 — Live AI Deep Review (File Structure, Architecture & Logic Flaws)
+  params.emit({
+    type: 'stage',
+    stage: 'stage4',
+    label:
+      llmConfig.provider === 'none'
+        ? 'Stage 4: Ranking findings & generating tool-specific fix prompts...'
+        : `Stage 4: Running live AI architecture & logic review (${llmConfig.reasoningModel || llmConfig.provider})...`,
+    percent: 78,
+    filesScanned: files.length,
+    totalFiles: files.length,
+  });
+
+  const aiResult = await analyzeCodebaseWithAi({
+    sourceLabel,
+    files,
+    manifests,
+    fileTree,
+    symbols: allSymbols,
+    edges: allEdges,
+    blastByFile: graphResult.blastByFile,
+    existingFindings: combinedDeterministic,
+    targetUrl,
+    targetTool,
+    telemetry,
+  });
+
+  // Enrich all findings with blast radius + risk score + semantic stack
+  const allCandidates = [...combinedDeterministic, ...aiResult.aiFindings].map((f) => {
+    const blast = graphResult.blastByFile.get(f.file);
+    return {
+      ...f,
+      blastRadiusCount: f.blastRadiusCount ?? blast?.downstreamFiles.length ?? 0,
+      blastRadiusFiles: f.blastRadiusFiles ?? blast?.downstreamFiles.slice(0, 15) ?? [],
+      findingRiskScore: computeFindingRiskScore({ finding: f, blast }),
+      semanticStack: f.semanticStack ?? blast?.stack ?? classifySemanticStack(f.file, f.category),
+    };
+  });
+
+  const synthesized = runPass3Synthesis({
+    candidates: allCandidates,
+    falsePositiveKeys: new Set(),
+    confidenceOverrides: new Map(),
+  });
+
+  const completedAt = new Date().toISOString();
+  const report: AuditReport = {
+    id: auditId,
+    userId: params.userId,
+    repoId,
+    commitSha,
+    baseSha: null,
+    mode,
+    depth,
+    status: isPartial ? 'partial' : 'completed',
+    sourceLabel,
+    repoUrl,
+    targetUrl,
+    filesScanned: files.length,
+    linesScanned,
+    cacheHits: 0,
+    cacheMisses: files.length,
+    cacheHitRatio: 0,
+    isPartial,
+    skippedBreakdown: skipped,
+    score: synthesized.score,
+    mergeRiskScore: graphResult.summary.mergeRiskScore,
+    blastRadiusSummary: graphResult.summary,
+    architectureMermaid: graphResult.mermaidFlowchart,
+    architectureOverview: aiResult.overview,
+    repoRulesLoaded: [],
+    suppressedCount: 0,
+    unreachableFilteredCount: 0,
+    verdict: synthesized.verdict,
+    totalFixUsd: synthesized.totalFixUsd,
+    counts: synthesized.counts,
+    findings: synthesized.findings,
+    notes: [...notes, ...telemetry.notes],
+    verificationSummary: null,
+    llmTelemetry: telemetry,
+    planTier: telemetry.llmStatus === 'live' ? 'paid' : 'free',
+    promptVersions: null,
+    symbolsCount: allSymbols.length,
+    edgesCount: allEdges.length,
+    chunksCount: allChunks.length,
+    parentAuditId: null,
+    errorMessage: null,
+    createdAt,
+    updatedAt: completedAt,
+    completedAt,
+  };
+
+  await saveServerlessAudit({
+    id: auditId,
+    userId: params.userId,
+    sourceKind: params.input.kind,
+    sourceLabel,
+    score: report.score,
+    report,
+    chunks: allChunks,
+  });
+
+  params.emit({
+    type: 'complete',
+    stage: 'done',
+    label: 'Analysis complete',
+    percent: 100,
+    filesScanned: files.length,
+    totalFiles: files.length,
+    report,
+  });
+
+  return { report, chunks: allChunks };
+}

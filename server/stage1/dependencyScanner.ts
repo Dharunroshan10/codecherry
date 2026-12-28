@@ -153,7 +153,7 @@ interface OsvVulnSummary {
 
 async function queryOsvBatch(
   deps: ParsedDependency[],
-  db: AuditDatabase,
+  db?: AuditDatabase | null,
 ): Promise<{ vulnsByPkg: Map<string, OsvVulnSummary[]>; reachable: boolean }> {
   const vulnsByPkg = new Map<string, OsvVulnSummary[]>();
   const queryable = deps
@@ -166,7 +166,7 @@ async function queryOsvBatch(
   const uncached: ParsedDependency[] = [];
   for (const dep of queryable) {
     const cacheKey = `${dep.ecosystem}:${dep.name}@${dep.version}`;
-    const cached = db.getOsvCache(cacheKey) as OsvVulnSummary[] | null;
+    const cached = db ? (db.getOsvCache(cacheKey) as OsvVulnSummary[] | null) : null;
     if (cached) {
       if (cached.length > 0) vulnsByPkg.set(cacheKey, cached);
     } else {
@@ -210,7 +210,7 @@ async function queryOsvBatch(
           id: v.id,
           severity: 'HIGH',
         }));
-        db.setOsvCache(key, summaries);
+        db?.setOsvCache(key, summaries);
         if (summaries.length > 0) vulnsByPkg.set(key, summaries);
       }
     } catch {
@@ -224,7 +224,7 @@ async function queryOsvBatch(
 
 export async function scanDependencies(
   manifests: ManifestFile[],
-  db: AuditDatabase,
+  db?: AuditDatabase | null,
 ): Promise<{
   findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>>;
   notes: string[];

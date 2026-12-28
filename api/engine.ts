@@ -1,0 +1,306 @@
+import crypto from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { fromNodeHeaders } from 'better-auth/node';
+import { z } from 'zod';
+import { getBetterAuthInstance, isBetterAuthDbReady } from '../server/auth.ts';
+import { answerGroundedChatFromReport } from '../server/chat/groundedChat.ts';
+import { runLiveAnalysisStream } from '../server/pipeline/liveAnalyzer.ts';
+import { scrubSecrets } from '../server/security/logScrubber.ts';
+import { detectLlmConfig, resolveAllLlmProviders } from '../server/stage4/llmRouter.ts';
+import {
+  getServerlessAuditForUser,
+  isPgAuditStoreReady,
+  listServerlessAuditsForUser,
+} from '../server/storage/pgAuditStore.ts';
+import type { AuditReport } from '../server/types.ts';
+
+const AnalyzeBodySchema = z.object({
+  kind: z.enum(['github', 'url', 'files', 'folder', 'snippet']),
+  repoUrl: z.string().max(400).optional(),
+  gitRef: z.string().max(120).optional(),
+  url: z.string().max(500).optional(),
+  ownershipToken: z.string().max(128).optional(),
+  sourceLabel: z.string().max(180).optional(),
+  depth: z.enum(['fast', 'quick', 'deep']).default('deep'),
+  targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
+  fileTree: z.array(z.string().max(300)).max(400).optional(),
+  files: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(300),
+        content: z.string().max(260_000),
+      }),
+    )
+    .max(120)
+    .optional(),
+});
+
+const ChatBodySchema = z.object({
+  auditId: z.string().max(128).optional().nullable(),
+  question: z.string().min(1).max(4000),
+  report: z.any().optional().nullable(),
+});
+
+const SESSION_COOKIE_FALLBACK = 'cw_anon_uid';
+const MAX_REQUEST_BYTES = 4_200_000;
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function setSecurityHeaders(res: ServerResponse): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+}
+
+function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
+  setSecurityHeaders(res);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(body));
+}
+
+async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<unknown> {
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string' && req.body.trim().length > 0) {
+    return JSON.parse(req.body);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_REQUEST_BYTES) {
+      throw new Error('Request payload exceeds 4 MB limit.');
+    }
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+async function resolveUserId(req: IncomingMessage, res: ServerResponse): Promise<string> {
+  const cookies = parseCookies(req.headers.cookie);
+
+  if (
+    isBetterAuthDbReady() &&
+    (cookies['better-auth.session_token'] || cookies['__Secure-better-auth.session_token'])
+  ) {
+    try {
+      const baSession = await getBetterAuthInstance().api.getSession({
+        headers: fromNodeHeaders(req.headers),
+      });
+      if (baSession?.user?.id) {
+        return baSession.user.id;
+      }
+    } catch {
+      // Fall through to signed/anon cookie id
+    }
+  }
+
+  const existingAnon = cookies[SESSION_COOKIE_FALLBACK];
+  if (existingAnon && /^[0-9a-f-]{36}$/i.test(existingAnon)) {
+    return existingAnon;
+  }
+
+  const generated = crypto.randomUUID();
+  const isProd = process.env.NODE_ENV === 'production';
+  res.setHeader(
+    'Set-Cookie',
+    [
+      `${SESSION_COOKIE_FALLBACK}=${generated}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${30 * 24 * 3600}`,
+      ...(isProd ? ['Secure'] : []),
+    ].join('; '),
+  );
+  return generated;
+}
+
+/**
+ * Single Vercel Serverless Function powering:
+ * - GET  /api/health
+ * - POST /api/analyze   (real SSE streaming: Stage 1 + AST + Graph + Stage 3 DAST + Live AI Review)
+ * - POST /api/chat      (grounded AI chat over real fileTree, findings, and code chunks)
+ * - GET  /api/audits    (persisted Postgres audits scoped to current user)
+ * - GET  /api/audits/:id
+ */
+export default async function handler(
+  req: IncomingMessage & { originalUrl?: string; body?: unknown },
+  res: ServerResponse,
+) {
+  setSecurityHeaders(res);
+  const rawUrl = req.originalUrl || req.url || '/';
+  const pathname = rawUrl.split('?')[0].replace(/\/+$/, '') || '/';
+  const method = (req.method || 'GET').toUpperCase();
+
+  try {
+    // 1. Health & live LLM provider chain check
+    if (method === 'GET' && pathname === '/api/health') {
+      const chain = resolveAllLlmProviders();
+      const llm = detectLlmConfig();
+      sendJson(res, 200, {
+        ok: true,
+        runtime: 'vercel-serverless',
+        queueBackend: 'serverless-stream',
+        indexBackend: isPgAuditStoreReady() ? 'postgres-jsonb' : 'in-memory',
+        dockerSandboxEnabled: false,
+        llmProvider: llm.provider,
+        failoverProvider: chain[1]?.provider ?? null,
+        providerChain: chain.map((p) => p.provider),
+        fastModel: llm.fastModel,
+        reasoningModel: llm.reasoningModel,
+        judgeModel: chain[1]?.judgeModel ?? llm.judgeModel ?? null,
+        dbConfigured: isPgAuditStoreReady(),
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    // 2. List persisted audits for current user
+    if (method === 'GET' && pathname === '/api/audits') {
+      const userId = await resolveUserId(req, res);
+      const audits = await listServerlessAuditsForUser(userId, 20);
+      sendJson(res, 200, { audits });
+      return;
+    }
+
+    // 3. Single audit lookup (IDOR-protected by user_id)
+    const auditDetailMatch = pathname.match(/^\/api\/audits\/([^/]+)$/);
+    if (method === 'GET' && auditDetailMatch) {
+      const userId = await resolveUserId(req, res);
+      const auditId = decodeURIComponent(auditDetailMatch[1]);
+      const found = await getServerlessAuditForUser(auditId, userId);
+      if (!found) {
+        sendJson(res, 404, { error: 'Audit not found.' });
+        return;
+      }
+      sendJson(res, 200, found.report);
+      return;
+    }
+
+    // 4. Unified SSE Streaming Analysis (`POST /api/analyze`)
+    if (method === 'POST' && pathname === '/api/analyze') {
+      const userId = await resolveUserId(req, res);
+      const rawBody = await readJsonBody(req);
+      const parsed = AnalyzeBodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: parsed.error.issues[0]?.message || 'Invalid analyze request.',
+        });
+        return;
+      }
+
+      const auditId = crypto.randomUUID();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      let seq = 0;
+      const writeEvent = (payload: Record<string, unknown>) => {
+        if (res.writableEnded) return;
+        seq += 1;
+        res.write(
+          `data: ${JSON.stringify({
+            seq,
+            auditId,
+            timestamp: new Date().toISOString(),
+            ...payload,
+          })}\n\n`,
+        );
+      };
+
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(': ping\n\n');
+      }, 12_000);
+
+      try {
+        await runLiveAnalysisStream({
+          auditId,
+          userId,
+          input: parsed.data,
+          emit: (ev) => writeEvent(ev as Record<string, unknown>),
+        });
+      } catch (err) {
+        const msg = scrubSecrets(err instanceof Error ? err.message : 'Analysis failed.');
+        writeEvent({ type: 'error', stage: 'error', error: msg });
+      } finally {
+        clearInterval(heartbeat);
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // 5. Grounded AI Chat (`POST /api/chat`)
+    if (method === 'POST' && pathname === '/api/chat') {
+      const userId = await resolveUserId(req, res);
+      const rawBody = await readJsonBody(req);
+      const parsed = ChatBodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: parsed.error.issues[0]?.message || 'Invalid chat request.',
+        });
+        return;
+      }
+
+      let report: AuditReport | null = null;
+      let chunks = [] as Awaited<ReturnType<typeof getServerlessAuditForUser>> extends infer T
+        ? T extends { chunks: infer C }
+          ? C
+          : never
+        : never;
+
+      if (parsed.data.auditId) {
+        const stored = await getServerlessAuditForUser(parsed.data.auditId, userId);
+        if (stored) {
+          report = stored.report;
+          chunks = stored.chunks;
+        }
+      }
+
+      if (!report && parsed.data.report && typeof parsed.data.report === 'object') {
+        report = parsed.data.report as AuditReport;
+      }
+
+      const reply = await answerGroundedChatFromReport({
+        report,
+        chunks,
+        question: parsed.data.question,
+      });
+      sendJson(res, 200, reply);
+      return;
+    }
+
+    sendJson(res, 404, { error: 'Not found.' });
+  } catch (err) {
+    const message = scrubSecrets(err instanceof Error ? err.message : 'Internal server error.');
+    console.error('[api/engine] error:', message);
+    if (!res.headersSent) {
+      sendJson(res, 500, {
+        error: process.env.NODE_ENV === 'production' ? 'Internal server error.' : message,
+      });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+}

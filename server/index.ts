@@ -11,7 +11,7 @@ import {
   isBetterAuthDbReady,
   isBetterAuthGoogleReady,
 } from './auth.ts';
-import { answerGroundedQuestion } from './chat/groundedChat.ts';
+import { answerGroundedChatFromReport, answerGroundedQuestion } from './chat/groundedChat.ts';
 import { loadDotEnv } from './envLoader.ts';
 import {
   GithubAppClient,
@@ -24,6 +24,7 @@ import { executePrAuditJob } from './github/prWorker.ts';
 import { createGithubWebhookHandler } from './github/webhookHandler.ts';
 import { normalizeRepoId } from './ingestion/gitIngestor.ts';
 import { executeAuditPipeline } from './pipeline/auditPipeline.ts';
+import { runLiveAnalysisStream } from './pipeline/liveAnalyzer.ts';
 import { MultiLaneAuditQueue } from './queue/multiLaneQueue.ts';
 import { HybridRpmTpmLimiter } from './queue/redisLimiter.ts';
 import {
@@ -44,13 +45,14 @@ import {
 import { strictCorsMiddleware } from './security/cors.ts';
 import { requestIdMiddleware, unifiedErrorHandler } from './security/errorHandler.ts';
 import { securityHeadersMiddleware } from './security/headers.ts';
-import { safeLog } from './security/logScrubber.ts';
+import { safeLog, scrubSecrets } from './security/logScrubber.ts';
 import { createRateLimiter } from './security/rateLimiter.ts';
 import { assertSafeExternalUrl } from './security/ssrfGuard.ts';
 import { sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
 import { LlmGateway } from './stage4/llmGateway.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
 import { AuditDatabase } from './storage/database.ts';
+import { getServerlessAuditForUser } from './storage/pgAuditStore.ts';
 import { ProductionLedger, type PriorityLane } from './storage/productionLedger.ts';
 import type { AuditMode, AuditReport, AuditStartRequest, ScanDepth } from './types.ts';
 
@@ -300,7 +302,7 @@ export function createApp(options?: {
   // Capture rawBody for HMAC verification on billing webhook
   app.use(
     express.json({
-      limit: '2mb',
+      limit: '4mb',
       verify: (req: Request & { rawBody?: string }, _res, buf) => {
         req.rawBody = buf.toString('utf8');
       },
@@ -401,6 +403,123 @@ export function createApp(options?: {
     const account = ledger.ensureUserAccount(userId);
     const transactions = ledger.getTransactions(userId, 25);
     res.json({ account, transactions });
+  });
+
+  // ---- Unified Live AI Analysis & Grounded Chat (Parity with Vercel api/engine.ts) ----
+  const LiveAnalyzeSchema = z.object({
+    kind: z.enum(['github', 'url', 'files', 'folder', 'snippet']),
+    repoUrl: z.string().max(400).optional(),
+    gitRef: z.string().max(120).optional(),
+    url: z.string().max(500).optional(),
+    ownershipToken: z.string().max(128).optional(),
+    sourceLabel: z.string().max(180).optional(),
+    depth: z.enum(['fast', 'quick', 'deep']).default('deep'),
+    targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
+    fileTree: z.array(z.string().max(300)).max(400).optional(),
+    files: z
+      .array(
+        z.object({
+          path: z.string().min(1).max(300),
+          content: z.string().max(260_000),
+        }),
+      )
+      .max(120)
+      .optional(),
+  });
+
+  app.post('/api/analyze', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const parsed = LiveAnalyzeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid analyze request.' });
+      return;
+    }
+
+    const auditId = crypto.randomUUID();
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let seq = 0;
+    const emit = (ev: Record<string, unknown>) => {
+      if (res.writableEnded) return;
+      seq += 1;
+      res.write(
+        `data: ${JSON.stringify({
+          seq,
+          auditId,
+          timestamp: new Date().toISOString(),
+          ...ev,
+        })}\n\n`,
+      );
+    };
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, 12_000);
+
+    try {
+      await runLiveAnalysisStream({
+        auditId,
+        userId,
+        input: {
+          ...parsed.data,
+          allowLoopbackForTest: options?.allowLoopbackForTest,
+        },
+        emit: (ev) => emit(ev as Record<string, unknown>),
+      });
+    } catch (err) {
+      emit({
+        type: 'error',
+        stage: 'error',
+        error: scrubSecrets(err instanceof Error ? err.message : 'Analysis failed.'),
+      });
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+  app.post('/api/chat', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (!question) {
+      res.status(400).json({ error: 'Question is required.' });
+      return;
+    }
+
+    const auditId = typeof req.body?.auditId === 'string' ? req.body.auditId.trim() : '';
+    let report: AuditReport | null = null;
+    let chunks: Awaited<ReturnType<typeof getServerlessAuditForUser>> extends infer T
+      ? T extends { chunks: infer C }
+        ? C
+        : never
+      : never = [];
+
+    if (auditId) {
+      const stored = await getServerlessAuditForUser(auditId, userId);
+      if (stored) {
+        report = stored.report;
+        chunks = stored.chunks;
+      } else {
+        const sqliteReport = db.getReportForUser(auditId, userId);
+        if (sqliteReport) {
+          const reply = await answerGroundedQuestion({ db, auditId, question });
+          res.json(reply);
+          return;
+        }
+      }
+    }
+
+    if (!report && req.body?.report && typeof req.body.report === 'object') {
+      report = req.body.report as AuditReport;
+    }
+
+    const reply = await answerGroundedChatFromReport({ report, chunks, question });
+    res.json(reply);
   });
 
   // ---- Audit List & Detail (IDOR Protected) ----

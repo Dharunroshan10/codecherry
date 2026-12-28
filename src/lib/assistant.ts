@@ -3,20 +3,34 @@ import type { ChatMessage, ScanSummary, SecurityFinding } from '../types/audit';
 
 export function buildScanAssistantMessage(scan: ScanSummary): ChatMessage {
   const issueCount = scan.findings.length;
-  let content: string;
+  const parts: string[] = [];
+
+  if (scan.architectureOverview?.projectSummary) {
+    parts.push(scan.architectureOverview.projectSummary);
+  }
 
   if (issueCount === 0) {
-    content = `I scanned **${scan.sourceLabel}** (${scan.filesScanned} file${scan.filesScanned === 1 ? '' : 's'}, ${scan.linesScanned.toLocaleString()} lines) and didn't flag any common exposures under the current rules. Your baseline score is **${scan.score}/100**. Keep scanning as you ship new code.`;
+    parts.push(
+      `I scanned **${scan.sourceLabel}** (${scan.filesScanned} file${scan.filesScanned === 1 ? '' : 's'}, ${scan.linesScanned.toLocaleString()} lines) and didn't flag any common exposures. Baseline score: **${scan.score}/100**.`,
+    );
   } else {
     const top = scan.findings[0];
-    content = `I scanned **${scan.sourceLabel}** (${scan.filesScanned} file${scan.filesScanned === 1 ? '' : 's'}, ${scan.linesScanned.toLocaleString()} lines) and ranked **${issueCount} issue${issueCount === 1 ? '' : 's'}** from highest breach risk to lowest. Start with **#${top.rank}: ${top.title}** in \`${top.file}\` — every card below includes a copy-ready fix prompt you can paste directly into Lovable, Bolt, Replit, or Cursor.`;
+    parts.push(
+      `Ranked **${issueCount} issue${issueCount === 1 ? '' : 's'}** across **${scan.filesScanned} file${scan.filesScanned === 1 ? '' : 's'}** (${scan.linesScanned.toLocaleString()} lines). Start with **#${top.rank}: ${top.title}** in \`${top.file}\` — every card below includes a copy-ready fix prompt.`,
+    );
+  }
+
+  if (scan.llmTelemetry?.llmStatus === 'live') {
+    parts.push(
+      `*Analyzed live by \`${scan.llmTelemetry.reasoningModel || scan.llmTelemetry.provider}\` + AST dependency graph & static scanners.*`,
+    );
   }
 
   return {
     id: `m-ai-${Date.now()}`,
     role: 'assistant',
     createdAt: new Date().toISOString(),
-    content,
+    content: parts.join('\n\n'),
     scan,
   };
 }

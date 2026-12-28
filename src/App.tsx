@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import JSZip from 'jszip';
 import { FolderUp } from 'lucide-react';
 import {
-  askGroundedChat,
+  askLiveChat,
   checkEngineHealth,
   clearServerSession,
   dismissFindingApi,
   fetchPersistedAudits,
   mapReportToScanSummary,
-  startServerAuditJson,
   startServerAuditUpload,
   startServerRescan,
   startWorkspaceSelfAudit,
   streamAuditEvents,
+  streamLiveAnalyze,
   type AuditStreamEvent,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
@@ -387,6 +388,60 @@ export function App() {
       });
     }
 
+    // Prefer real backend AI + AST + SAST streaming engine (works on Vercel & local Express)
+    try {
+      const health = engineOnline ? { ok: true } : await checkEngineHealth();
+      if (health?.ok) {
+        setEngineOnline(true);
+        const fileTree = files.map((f) => f.path).slice(0, 400);
+        const prioritized = [...files].sort((a, b) => {
+          const boost = (p: string) =>
+            /(package\.json|\.sql$|auth|security|stripe|webhook|billing|api\/|server\/|route|middleware)/i.test(p)
+              ? 1
+              : 0;
+          return boost(b.path) - boost(a.path);
+        });
+        const payloadFiles: Array<{ path: string; content: string }> = [];
+        let totalBytes = 0;
+        const MAX_BODY_BYTES = 3_200_000;
+        for (const f of prioritized) {
+          if (payloadFiles.length >= 100) break;
+          const bytes = f.content.length;
+          if (totalBytes + bytes > MAX_BODY_BYTES && payloadFiles.length > 0) continue;
+          payloadFiles.push({ path: f.path, content: f.content });
+          totalBytes += bytes;
+        }
+
+        const report = await streamLiveAnalyze(
+          {
+            kind,
+            sourceLabel: label,
+            depth,
+            fileTree,
+            files: payloadFiles,
+          },
+          (ev) => applyStreamEvent(ev, startedAt, `Analyzing ${label}`),
+        );
+        const summary = mapReportToScanSummary(report, kind);
+        appendMessages(sessionId, [buildScanAssistantMessage(summary)], summary);
+        setUploadProgress(null);
+        setStatus(null);
+        return;
+      }
+    } catch (err) {
+      appendMessages(sessionId, [
+        {
+          id: `m-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content: `Live AI scan failed: ${err instanceof Error ? err.message : 'Server error.'}`,
+        },
+      ]);
+      setUploadProgress(null);
+      setStatus(null);
+      return;
+    }
+
     setStatus({
       variant: 'reading',
       label: `Reading ${files.length} file${files.length === 1 ? '' : 's'}...`,
@@ -545,17 +600,15 @@ export function App() {
       const health = engineOnline ? { ok: true } : await checkEngineHealth();
       if (health?.ok) {
         setEngineOnline(true);
-        const { eventsUrl } = await startServerAuditJson({
-          repoUrl,
-          gitRef,
-          baseSha,
-          stagingUrl,
-          depth,
-          mode: baseSha ? 'diff' : 'full',
-          sourceLabel: label,
-        });
-        const report = await streamAuditEvents(eventsUrl, (ev) =>
-          applyStreamEvent(ev, startedAt, `Auditing ${label}`),
+        const report = await streamLiveAnalyze(
+          {
+            kind: 'github',
+            repoUrl,
+            gitRef,
+            depth,
+            sourceLabel: label,
+          },
+          (ev) => applyStreamEvent(ev, startedAt, `Auditing ${label}`),
         );
         const summary = mapReportToScanSummary(report, 'github');
         const aiMsg = buildScanAssistantMessage(summary);
@@ -658,15 +711,15 @@ export function App() {
       if (health?.ok && !optionalCode) {
         setEngineOnline(true);
         const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-        const { eventsUrl } = await startServerAuditJson({
-          url: normalizedUrl,
-          ownershipToken,
-          depth,
-          mode: 'url',
-          sourceLabel: normalizedUrl,
-        });
-        const report = await streamAuditEvents(eventsUrl, (ev) =>
-          applyStreamEvent(ev, startedAt, `Probing ${normalizedUrl}`),
+        const report = await streamLiveAnalyze(
+          {
+            kind: 'url',
+            url: normalizedUrl,
+            ownershipToken,
+            depth,
+            sourceLabel: normalizedUrl,
+          },
+          (ev) => applyStreamEvent(ev, startedAt, `Probing ${normalizedUrl}`),
         );
         const summary = mapReportToScanSummary(report, 'url');
         const aiMsg = buildScanAssistantMessage(summary);
@@ -735,6 +788,24 @@ export function App() {
       });
       const startedAt = Date.now();
       try {
+        // First extract client-side via JSZip and stream through unified live AI engine (/api/analyze)
+        const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
+        const extracted: ScannableFile[] = [];
+        const entries = Object.values(zip.files).filter((e) => !e.dir);
+        for (const entry of entries) {
+          if (extracted.length >= 90) break;
+          if (!shouldScanFile(entry.name)) continue;
+          const content = await entry.async('string');
+          if (content.length > MAX_FILE_BYTES || content.includes('\u0000')) continue;
+          extracted.push({ path: entry.name.replace(/^\/+/, ''), content });
+        }
+
+        if (extracted.length > 0 && (engineOnline || (await checkEngineHealth())?.ok)) {
+          setEngineOnline(true);
+          await runFilesScan(extracted, zipFile.name, 'folder', undefined, sessionId);
+          return;
+        }
+
         const { eventsUrl } = await startServerAuditUpload({
           zipFile,
           depth,
@@ -759,67 +830,6 @@ export function App() {
         setStatus(null);
       }
       return;
-    }
-
-    // If live engine is online and user selected a folder/files without extra chat text, stream through backend queue
-    const health = engineOnline ? { ok: true } : await checkEngineHealth();
-    if (health?.ok && inputValue.trim() === '' && fileList.length <= 1500) {
-      setEngineOnline(true);
-      const rawArray = Array.from(fileList);
-      const relPaths = rawArray.map(
-        (f) => (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
-      );
-      const rootLabel =
-        kind === 'folder' && relPaths[0]?.includes('/')
-          ? relPaths[0].split('/')[0]
-          : rawArray.length === 1
-            ? rawArray[0].name
-            : `${rawArray.length} files`;
-      const sessionId = `session-${Date.now()}`;
-      upsertSession({
-        id: sessionId,
-        title: rootLabel,
-        sourceKind: kind,
-        sourceLabel: rootLabel,
-        updatedAt: new Date().toISOString(),
-        scan: null,
-        messages: [
-          {
-            id: `m-u-${Date.now()}`,
-            role: 'user',
-            createdAt: new Date().toISOString(),
-            content: `Run full multi-stage security audit on ${rootLabel}.`,
-            attachment: { kind, label: rootLabel, detail: `${rawArray.length} files` },
-          },
-        ],
-      });
-      const startedAt = Date.now();
-      try {
-        const { eventsUrl } = await startServerAuditUpload({
-          files: rawArray,
-          relativePaths: relPaths,
-          depth,
-          sourceLabel: rootLabel,
-        });
-        const report = await streamAuditEvents(eventsUrl, (ev) =>
-          applyStreamEvent(ev, startedAt, `Auditing ${rootLabel}`),
-        );
-        const summary = mapReportToScanSummary(report, kind);
-        appendMessages(sessionId, [buildScanAssistantMessage(summary)], summary);
-        return;
-      } catch (err) {
-        appendMessages(sessionId, [
-          {
-            id: `m-err-${Date.now()}`,
-            role: 'assistant',
-            createdAt: new Date().toISOString(),
-            content: `Server scan failed (${err instanceof Error ? err.message : 'error'}) — try again or switch to browser fallback.`,
-          },
-        ]);
-        setUploadProgress(null);
-        setStatus(null);
-        return;
-      }
     }
 
     const files: ScannableFile[] = [];
@@ -975,9 +985,32 @@ export function App() {
           createdAt: new Date().toISOString(),
           content: trimmed,
         },
-        buildFollowUpReply(trimmed, null),
       ],
     });
+
+    const health = engineOnline ? { ok: true } : await checkEngineHealth();
+    if (health?.ok) {
+      setEngineOnline(true);
+      setStatus({ variant: 'thinking', label: 'Thinking...', startedAt: Date.now() });
+      try {
+        const liveReply = await askLiveChat({ question: trimmed, report: null });
+        appendMessages(sessionId, [
+          {
+            id: `m-ai-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: liveReply.answer,
+            citations: liveReply.citations,
+          },
+        ]);
+        setStatus(null);
+        return;
+      } catch {
+        setStatus(null);
+      }
+    }
+
+    appendMessages(sessionId, [buildFollowUpReply(trimmed, null)]);
   }
 
   async function sendFollowUp(question: string) {
@@ -991,10 +1024,15 @@ export function App() {
     appendMessages(activeSession.id, [userMsg]);
     setStatus({ variant: 'thinking', label: 'Thinking...', startedAt: Date.now() });
 
-    const auditId = activeSession.scan?.auditId;
-    if (auditId && engineOnline) {
+    const health = engineOnline ? { ok: true } : await checkEngineHealth();
+    if (health?.ok) {
+      setEngineOnline(true);
       try {
-        const grounded = await askGroundedChat(auditId, question);
+        const grounded = await askLiveChat({
+          auditId: activeSession.scan?.auditId ?? null,
+          question,
+          report: activeSession.scan ?? null,
+        });
         appendMessages(activeSession.id, [
           {
             id: `m-ai-${Date.now()}`,
@@ -1231,7 +1269,9 @@ export function App() {
                   onOpenUrlModal={() => setActiveModal('url')}
                 />
                 <p className="chat-dock__hint">
-                  Runs locally in your browser · Secrets redacted · Copy-ready fix prompts
+                  {engineOnline
+                    ? 'Live AI Engine · Static + AST graph + Gemini/NVIDIA analysis'
+                    : 'Offline local fallback · Start engine for live AI analysis'}
                 </p>
               </div>
             </div>
