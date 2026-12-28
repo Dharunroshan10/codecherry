@@ -53,7 +53,7 @@ function buildInvariantsForFinding(
 function buildVerificationCommand(f: Omit<NormalizedFinding, 'rank' | 'verificationStatus'>): string {
   const fileRef = f.file;
   if (f.ruleId === 'permissive-rls') {
-    return `psql "$DATABASE_URL" -c "SELECT policyname, qual, with_check FROM pg_policies;" && re-run Secondread rescan`;
+    return `psql "$DATABASE_URL" -c "SELECT policyname, qual, with_check FROM pg_policies;" && re-run CodeWhale rescan`;
   }
   if (f.ruleId.startsWith('secret-')) {
     return `git grep -n "${f.symbol ?? 'SECRET'}" "${fileRef}" || echo "Clean" && rotate exposed key in provider dashboard`;

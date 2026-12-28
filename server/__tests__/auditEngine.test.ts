@@ -40,7 +40,7 @@ before(async () => {
   delete process.env.GOOGLE_API_KEY;
   delete process.env.OPENAI_API_KEY;
 
-  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'secondread-test-'));
+  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-test-'));
   repoDir = path.join(tempRoot, 'big-repo');
   await fs.mkdir(path.join(repoDir, 'src', 'modules'), { recursive: true });
   await fs.mkdir(path.join(repoDir, 'src', 'routes'), { recursive: true });
@@ -90,15 +90,15 @@ before(async () => {
 
   // Initialize real git repo & initial commit
   execFileSync('git', ['init'], { cwd: repoDir });
-  execFileSync('git', ['config', 'user.email', 'test@secondread.local'], { cwd: repoDir });
-  execFileSync('git', ['config', 'user.name', 'Secondread Test'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@codewhale.local'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'CodeWhale Test'], { cwd: repoDir });
   execFileSync('git', ['add', '.'], { cwd: repoDir });
   execFileSync('git', ['commit', '-m', 'initial commit'], { cwd: repoDir });
   baseCommitSha = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
   // Start ephemeral local HTTP target for defensive DAST prober verification
   mockTargetServer = http.createServer((req, res) => {
-    if (req.url === '/.well-known/secondread-verify.txt') {
+    if (req.url === '/.well-known/codewhale-verify.txt') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end('owner-proof-123');
       return;

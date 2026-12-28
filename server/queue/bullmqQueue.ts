@@ -27,7 +27,7 @@ export class BullMQQueueAdapter implements AuditQueueAdapter {
   ) {
     this.emitter.setMaxListeners(100);
     this.connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
-    this.queue = new Queue<BullJobData>('secondread-audits', {
+    this.queue = new Queue<BullJobData>('codewhale-audits', {
       connection: this.connection,
       defaultJobOptions: {
         attempts: 1,
@@ -36,7 +36,7 @@ export class BullMQQueueAdapter implements AuditQueueAdapter {
       },
     });
     this.worker = new Worker<BullJobData>(
-      'secondread-audits',
+      'codewhale-audits',
       async (job: Job<BullJobData>) => {
         const { auditId, req } = job.data;
         await this.runner(auditId, req, (partial) => {

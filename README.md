@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="public/favicon.svg" alt="Secondread logo" width="64" height="64" />
+  <img src="public/codewhale-logo.png" alt="CodeWhale logo" width="96" height="96" />
 </p>
 
-<h1 align="center">Secondread</h1>
+<h1 align="center">CodeWhale</h1>
 
 <p align="center">
   <strong>AI Code &amp; Security Auditor with Blast Radius Graphs, Semantic Stacks, Fix Prompts for AI Agents, and Automated GitHub PR Reviews.</strong>
@@ -30,12 +30,12 @@
 
 ---
 
-Secondread scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
+CodeWhale scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
 
 <p align="center">
-  <img src="docs/screenshots/report-architecture.png" alt="Secondread live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
+  <img src="docs/screenshots/report-architecture.png" alt="CodeWhale live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
   <br />
-  <sub>Live Secondread report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
+  <sub>Live CodeWhale report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
 </p>
 
 ---
@@ -254,7 +254,7 @@ flowchart LR
 
 ## Database Schema & Migrations
 
-Embedded SQLite initializes automatically under `.secondread-data/`. For PostgreSQL / Supabase deployments, apply the migrations in order:
+Embedded SQLite initializes automatically under `.codewhale-data/`. For PostgreSQL / Supabase deployments, apply the migrations in order:
 
 | Migration | Contents |
 | --- | --- |
@@ -277,13 +277,13 @@ Embedded SQLite initializes automatically under `.secondread-data/`. For Postgre
 ### 1. Install & Configure
 
 ```bash
-git clone https://github.com/Dharunroshan10/secondread.git
-cd secondread
+git clone https://github.com/Dharunroshan10/codewhale.git
+cd codewhale
 npm install
 cp .env.example .env
 ```
 
-Without Redis, Postgres, or LLM keys, Secondread still runs end-to-end using embedded SQLite storage, the 4-lane async queue, hybrid BM25+vector search, deterministic static/AST/AI-Slop scanning, and surgical prompt synthesis.
+Without Redis, Postgres, or LLM keys, CodeWhale still runs end-to-end using embedded SQLite storage, the 4-lane async queue, hybrid BM25+vector search, deterministic static/AST/AI-Slop scanning, and surgical prompt synthesis.
 
 ### 2. Run Engine + Frontend
 
@@ -305,7 +305,7 @@ npm run dev            # Vite dev server (proxies /api -> 127.0.0.1:4174)
 docker compose up -d redis postgres
 ```
 
-Set `REDIS_URL=redis://127.0.0.1:6379` and `DATABASE_URL=postgres://secondread:secondread_dev_change_me@127.0.0.1:5432/secondread` in `.env` to enable distributed BullMQ queues and pgvector indexing.
+Set `REDIS_URL=redis://127.0.0.1:6379` and `DATABASE_URL=postgres://codewhale:codewhale_dev_change_me@127.0.0.1:5432/codewhale` in `.env` to enable distributed BullMQ queues and pgvector indexing.
 
 ### 4. GitHub App PR Automation
 
@@ -333,7 +333,7 @@ npm run test:engine        # All 4 integration test suites (15/15 passing)
 ## Repository Layout
 
 ```text
-secondread/
+codewhale/
 ├── server/
 │   ├── index.ts                  # Express API, raw-body webhooks, SSE, graceful shutdown
 │   ├── types.ts                  # Shared report, finding, AST, PR job contracts

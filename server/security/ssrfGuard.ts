@@ -160,7 +160,7 @@ export async function safeFetch(
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'SecondreadSecurityAuditor/1.0 (+defensive-posture-check)',
+          'User-Agent': 'CodeWhaleSecurityAuditor/1.0 (+defensive-posture-check)',
           ...(init.headers ?? {}),
         },
       });

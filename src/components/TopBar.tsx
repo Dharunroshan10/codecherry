@@ -71,7 +71,7 @@ export function TopBar({
           className="status-pill"
           title={
             engineOnline
-              ? 'Connected to live Secondread auditing engine (async queue, AST graph, hybrid index, DAST)'
+              ? 'Connected to live CodeWhale auditing engine (async queue, AST graph, hybrid index, DAST)'
               : 'Engine server offline — running browser-local static fallback'
           }
         >

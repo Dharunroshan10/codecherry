@@ -23,6 +23,7 @@ const VENDORED_DIRS = new Set([
   '.venv',
   'venv',
   'target',
+  '.codewhale-data',
   '.secondread-data',
   '.cache',
   'out',

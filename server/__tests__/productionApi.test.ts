@@ -18,7 +18,7 @@ const WEBHOOK_SECRET = 'test_billing_hmac_secret_xyz';
 before(async () => {
   process.env.BILLING_WEBHOOK_SECRET = WEBHOOK_SECRET;
   process.env.MAX_DAILY_AI_REQUESTS = '50';
-  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'secondread-prod-test-'));
+  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-prod-test-'));
 
   targetServer = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });

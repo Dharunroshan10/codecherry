@@ -57,7 +57,7 @@ export function redactLineSecrets(line: string): string {
 export function safeLog(level: 'info' | 'warn' | 'error', message: string, meta?: Record<string, unknown>): void {
   const cleanMsg = scrubSecrets(message);
   const cleanMeta = meta ? scrubSecrets(JSON.stringify(meta)) : '';
-  const line = `[secondread:${level}] ${cleanMsg}${cleanMeta ? ` ${cleanMeta}` : ''}`;
+  const line = `[codewhale:${level}] ${cleanMsg}${cleanMeta ? ` ${cleanMeta}` : ''}`;
   if (level === 'error') console.error(line);
   else if (level === 'warn') console.warn(line);
   else console.log(line);

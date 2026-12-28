@@ -161,7 +161,7 @@ export async function executePrAuditJob(deps: {
       headSha: job.headSha,
       status: 'in_progress',
       title: 'Scanning changed PR files...',
-      summary: `Secondread is running deterministic static checks, Blast Radius analysis, and reachability triage on PR #${job.prNumber} (\`${job.headSha.slice(0, 7)}\`).`,
+      summary: `CodeWhale is running deterministic static checks, Blast Radius analysis, and reachability triage on PR #${job.prNumber} (\`${job.headSha.slice(0, 7)}\`).`,
     });
     githubStore.updateRun(job.runId, { checkRunId });
 
@@ -257,7 +257,7 @@ export async function executePrAuditJob(deps: {
     }
 
     // Load repo rules (AGENTS.md / CLAUDE.md / .auditrules.yaml) at headSha if present
-    rulesSandboxDir = await createEphemeralSandbox('secondread-pr-rules-');
+    rulesSandboxDir = await createEphemeralSandbox('codewhale-pr-rules-');
     for (const ruleName of RULE_FILES) {
       const ruleText = await githubClient.getFileContent(
         job.installationId,
@@ -550,7 +550,7 @@ export async function executePrAuditJob(deps: {
         repo: job.repo,
         prNumber: job.prNumber,
         headSha: job.headSha,
-        body: `Secondread found ${inlineComments.length} reachable issue${inlineComments.length === 1 ? '' : 's'} on changed lines.`,
+        body: `CodeWhale found ${inlineComments.length} reachable issue${inlineComments.length === 1 ? '' : 's'} on changed lines.`,
         comments: inlineComments,
       });
       githubStore.recordInlineFingerprints(job.repoFullName, job.prNumber, newFps);
@@ -615,7 +615,7 @@ export async function executePrAuditJob(deps: {
           headSha: job.headSha,
           status: 'completed',
           conclusion: 'failure',
-          title: 'Secondread PR audit failed',
+          title: 'CodeWhale PR audit failed',
           summary: `Scan failed: ${msg.slice(0, 240)}`,
         });
       } catch {

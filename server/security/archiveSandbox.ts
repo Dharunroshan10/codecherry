@@ -17,7 +17,7 @@ export class ArchiveSecurityError extends Error {
   }
 }
 
-export async function createEphemeralSandbox(prefix = 'secondread-sandbox-'): Promise<string> {
+export async function createEphemeralSandbox(prefix = 'codewhale-sandbox-'): Promise<string> {
   const dir = path.join(os.tmpdir(), `${prefix}${crypto.randomUUID()}`);
   await fs.mkdir(dir, { recursive: true });
   return dir;
@@ -28,7 +28,7 @@ export async function cleanupSandbox(dir: string | null | undefined): Promise<vo
   const resolved = path.resolve(dir);
   const tmpRoot = path.resolve(os.tmpdir());
   // Safety check: only delete paths inside OS tmpdir with our prefix
-  if (!resolved.startsWith(tmpRoot) || !path.basename(resolved).startsWith('secondread-')) {
+  if (!resolved.startsWith(tmpRoot) || (!path.basename(resolved).startsWith('codewhale-') && !path.basename(resolved).startsWith('secondread-'))) {
     return;
   }
   await fs.rm(resolved, { recursive: true, force: true }).catch(() => undefined);
@@ -82,7 +82,7 @@ export async function extractZipSafely(
     throw new ArchiveSecurityError('Archive entry attempts path traversal (zip-slip).');
   }
 
-  const sandboxDir = await createEphemeralSandbox('secondread-zip-');
+  const sandboxDir = await createEphemeralSandbox('codewhale-zip-');
   const resolvedRoot = path.resolve(sandboxDir);
 
   let extractedFiles = 0;

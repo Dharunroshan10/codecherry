@@ -61,7 +61,7 @@ export async function clonePublicGitRepo(params: {
 }): Promise<GitWorkspaceInfo> {
   const safeUrl = validatePublicGitUrl(params.repoUrl);
   const repoId = normalizeRepoId(safeUrl);
-  const sandboxDir = await createEphemeralSandbox('secondread-git-');
+  const sandboxDir = await createEphemeralSandbox('codewhale-git-');
   const timeoutMs = params.timeoutMs ?? 60_000;
 
   try {

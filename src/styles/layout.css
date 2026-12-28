@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Secondread — Top-Down Apple Shine, Fade Typography, Green Folder Hover,
+   CodeWhale — Top-Down Apple Shine, Fade Typography, Green Folder Hover,
    Animated Upload Progress, Interactive Chat Chips & CodeRabbit Findings.
    ========================================================================== */
 
@@ -110,18 +110,31 @@
 }
 
 /* ---- Brand Mark (shifts accent color dynamically per hovered source) ---- */
+/* ---- CodeWhale Logo Mark (Pixel Whale + Interactive Hover Accent) ---- */
 .brand-mark {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 30%;
+  background: #050507;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  padding: 12%;
+  box-sizing: border-box;
   transition:
     transform var(--dur-settle) var(--spring-settle),
-    filter var(--dur-hover) var(--spring-settle);
+    filter var(--dur-hover) var(--spring-settle),
+    border-color var(--dur-hover) var(--spring-settle),
+    background-color var(--dur-hover) var(--spring-settle);
 }
 
-.brand-mark circle,
-.brand-mark path {
-  transition:
-    stroke var(--dur-hover) var(--spring-settle),
-    fill var(--dur-hover) var(--spring-settle);
+.brand-mark__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  transition: filter var(--dur-hover) var(--spring-settle);
 }
 
 .brand-mark--green,
@@ -131,25 +144,41 @@
   transform: scale(1.08);
 }
 
-.brand-mark--green { filter: drop-shadow(0 0 14px var(--accent-green-glow)); }
-.brand-mark--green .brand-mark__ring { fill: var(--accent-green-soft); stroke: var(--accent-green-border); }
-.brand-mark--green .brand-mark__stroke { stroke: var(--accent-green); }
-.brand-mark--green .brand-mark__dot { fill: var(--accent-green); }
+.brand-mark--green {
+  background: var(--accent-green-soft);
+  border-color: var(--accent-green-border);
+  filter: drop-shadow(0 0 14px var(--accent-green-glow));
+}
+.brand-mark--green .brand-mark__img {
+  filter: drop-shadow(0 0 6px var(--accent-green)) brightness(1.08);
+}
 
-.brand-mark--blue { filter: drop-shadow(0 0 14px var(--accent-blue-glow)); }
-.brand-mark--blue .brand-mark__ring { fill: var(--accent-blue-soft); stroke: var(--accent-blue-border); }
-.brand-mark--blue .brand-mark__stroke { stroke: var(--accent-blue); }
-.brand-mark--blue .brand-mark__dot { fill: var(--accent-blue); }
+.brand-mark--blue {
+  background: var(--accent-blue-soft);
+  border-color: var(--accent-blue-border);
+  filter: drop-shadow(0 0 14px var(--accent-blue-glow));
+}
+.brand-mark--blue .brand-mark__img {
+  filter: drop-shadow(0 0 6px var(--accent-blue)) brightness(1.08);
+}
 
-.brand-mark--violet { filter: drop-shadow(0 0 14px var(--accent-violet-glow)); }
-.brand-mark--violet .brand-mark__ring { fill: var(--accent-violet-soft); stroke: var(--accent-violet-border); }
-.brand-mark--violet .brand-mark__stroke { stroke: var(--accent-violet); }
-.brand-mark--violet .brand-mark__dot { fill: var(--accent-violet); }
+.brand-mark--violet {
+  background: var(--accent-violet-soft);
+  border-color: var(--accent-violet-border);
+  filter: drop-shadow(0 0 14px var(--accent-violet-glow));
+}
+.brand-mark--violet .brand-mark__img {
+  filter: drop-shadow(0 0 6px var(--accent-violet)) brightness(1.08);
+}
 
-.brand-mark--amber { filter: drop-shadow(0 0 14px var(--accent-amber-glow)); }
-.brand-mark--amber .brand-mark__ring { fill: var(--accent-amber-soft); stroke: var(--accent-amber-border); }
-.brand-mark--amber .brand-mark__stroke { stroke: var(--accent-amber); }
-.brand-mark--amber .brand-mark__dot { fill: var(--accent-amber); }
+.brand-mark--amber {
+  background: var(--accent-amber-soft);
+  border-color: var(--accent-amber-border);
+  filter: drop-shadow(0 0 14px var(--accent-amber-glow));
+}
+.brand-mark--amber .brand-mark__img {
+  filter: drop-shadow(0 0 6px var(--accent-amber)) brightness(1.08);
+}
 
 /* ---- Pure Monochrome Status Loaders ---- */
 .status-loader { display: inline-flex; align-items: center; gap: 11px; }
@@ -307,7 +336,7 @@
 
 .sidebar__brand:hover { background-color: var(--bg-hover); transform: translateY(-1px); }
 .sidebar__brand:active { transform: scale(0.97); }
-.sidebar__brand-mark { width: 24px; height: 24px; flex-shrink: 0; }
+.sidebar__brand-mark { width: 26px; height: 26px; flex-shrink: 0; }
 .sidebar__brand-name { font-size: 0.95rem; font-weight: 600; letter-spacing: -0.022em; }
 
 .icon-btn {

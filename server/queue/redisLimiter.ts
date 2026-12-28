@@ -103,12 +103,12 @@ export class HybridRpmTpmLimiter {
         if (!this.redisScriptSha) {
           this.redisScriptSha = (await redis.script('LOAD', RPM_TPM_LUA_SCRIPT)) as string;
         }
-        const dayKey = `secondread:ai:daily:${new Date().toISOString().slice(0, 10)}`;
+        const dayKey = `codewhale:ai:daily:${new Date().toISOString().slice(0, 10)}`;
         const raw = (await redis.evalsha(
           this.redisScriptSha,
           3,
-          'secondread:ai:rpm',
-          'secondread:ai:tpm',
+          'codewhale:ai:rpm',
+          'codewhale:ai:tpm',
           dayKey,
           String(now),
           String(windowMs),

@@ -499,7 +499,7 @@ export function createApp(options?: {
         sourceLabel = body.sourceLabel || zipFile.originalname || extracted.rootLabel;
         mode = 'archive';
       } else if (rawFiles.length > 0) {
-        uploadedDir = await createEphemeralSandbox('secondread-files-');
+        uploadedDir = await createEphemeralSandbox('codewhale-files-');
         const resolvedRoot = path.resolve(uploadedDir);
         const relPaths = Array.isArray(req.body?.relativePaths)
           ? (req.body.relativePaths as string[])
@@ -853,8 +853,8 @@ export function createApp(options?: {
       const sourceLabel = `${path.basename(workspaceRoot)} (live workspace)`;
       const auditId = `audit-${crypto.randomUUID().slice(0, 12)}`;
 
-      // Copy workspace source files (excluding node_modules/dist/.git/.secondread-data) into an isolated ephemeral sandbox
-      const sandboxDir = await createEphemeralSandbox('secondread-ws-');
+      // Copy workspace source files (excluding node_modules/dist/.git/.codewhale-data) into an isolated ephemeral sandbox
+      const sandboxDir = await createEphemeralSandbox('codewhale-ws-');
       const allowedTop = ['src', 'server', 'supabase', 'package.json', 'AGENTS.md', 'CLAUDE.md', '.auditrules.yaml'];
       for (const item of allowedTop) {
         const srcPath = path.join(workspaceRoot, item);
@@ -961,7 +961,7 @@ if (isMain) {
   const port = Number(process.env.PORT || 4174);
   const instance = createApp();
   const server = instance.app.listen(port, '127.0.0.1', () => {
-    safeLog('info', `Secondread auditing engine listening on http://127.0.0.1:${port}`);
+    safeLog('info', `CodeWhale auditing engine listening on http://127.0.0.1:${port}`);
   });
 
   let closing = false;

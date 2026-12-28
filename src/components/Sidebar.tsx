@@ -58,10 +58,10 @@ export function Sidebar({
             type="button"
             className="sidebar__brand"
             onClick={onNewScan}
-            aria-label="Secondread new scan"
+            aria-label="CodeWhale new scan"
           >
             <BrandMark className="sidebar__brand-mark" />
-            <span className="sidebar__brand-name">Secondread</span>
+            <span className="sidebar__brand-name">CodeWhale</span>
           </button>
           <button
             type="button"

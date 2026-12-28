@@ -84,7 +84,7 @@ export async function answerGroundedQuestion(params: {
         maxTokens: 750,
         timeoutMs: 12_000,
         system:
-          'You are Secondread, a grounded application security assistant for non-technical founders. Answer strictly using the provided findings and AST code chunks. Every factual claim must cite exact `file:line`. If the answer is not in the provided context, say so clearly and refuse to guess.',
+          'You are CodeWhale, a grounded application security assistant for non-technical founders. Answer strictly using the provided findings and AST code chunks. Every factual claim must cite exact `file:line`. If the answer is not in the provided context, say so clearly and refuse to guess.',
         prompt: JSON.stringify({
           question: params.question,
           repo: report.sourceLabel,

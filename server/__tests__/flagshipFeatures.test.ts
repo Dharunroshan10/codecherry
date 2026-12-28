@@ -32,7 +32,7 @@ before(async () => {
   delete process.env.GOOGLE_API_KEY;
   delete process.env.OPENAI_API_KEY;
 
-  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'secondread-flagship-'));
+  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-flagship-'));
   repoDir = path.join(tempRoot, 'sample-saas');
   await fs.mkdir(path.join(repoDir, 'src', 'db'), { recursive: true });
   await fs.mkdir(path.join(repoDir, 'src', 'services'), { recursive: true });

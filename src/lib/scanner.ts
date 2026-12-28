@@ -305,11 +305,11 @@ export function computeScore(counts: Record<SeverityLevel, number>): number {
 
 export function buildAllPromptsText(scan: ScanSummary): string {
   if (scan.findings.length === 0) {
-    return `Secondread scan for ${scan.sourceLabel} (${scan.score}/100): no common security issues detected across ${scan.filesScanned} scanned files.`;
+    return `CodeWhale scan for ${scan.sourceLabel} (${scan.score}/100): no common security issues detected across ${scan.filesScanned} scanned files.`;
   }
 
   const header = [
-    `# Secondread Fix Plan — ${scan.sourceLabel}`,
+    `# CodeWhale Fix Plan — ${scan.sourceLabel}`,
     `Score: ${scan.score}/100 · ${scan.findings.length} ranked issues · Est. total fix: $${scan.totalFixUsd}`,
     `Fix issues in order from #1 to #${scan.findings.length}. Keep existing features working.`,
     '',

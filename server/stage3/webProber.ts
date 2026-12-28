@@ -176,7 +176,7 @@ export async function runStage3WebProber(params: {
           method: 'GET',
           headers: {
             Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-            Origin: 'https://secondread-cors-check.invalid',
+            Origin: 'https://codewhale-cors-check.invalid',
           },
         },
         { ...params.ssrfOptions, timeoutMs: 8000 },
@@ -192,7 +192,7 @@ export async function runStage3WebProber(params: {
     pagesCrawled++;
 
     // Ownership header check
-    if (params.ownershipToken && res.headers.get('x-secondread-verify') === params.ownershipToken) {
+    if (params.ownershipToken && res.headers.get('x-codewhale-verify') === params.ownershipToken) {
       ownershipVerified = true;
     }
 
@@ -279,7 +279,7 @@ export async function runStage3WebProber(params: {
       // CORS check
       const acao = res.headers.get('access-control-allow-origin');
       const acac = res.headers.get('access-control-allow-credentials');
-      if (acao && acac?.toLowerCase() === 'true' && (acao === '*' || acao === 'https://secondread-cors-check.invalid')) {
+      if (acao && acac?.toLowerCase() === 'true' && (acao === '*' || acao === 'https://codewhale-cors-check.invalid')) {
         pushFinding(
           makeDastFinding({
             ruleId: 'dast-cors-reflected-credentials',
@@ -290,7 +290,7 @@ export async function runStage3WebProber(params: {
             summary: 'Any third-party website can read authenticated responses from your app using a victim’s browser cookies.',
             file: finalUrl,
             snippet: `Access-Control-Allow-Origin: ${acao} | Allow-Credentials: true`,
-            evidence: `Sent test Origin "https://secondread-cors-check.invalid" and received reflected ACAO "${acao}" with credentials enabled.`,
+            evidence: `Sent test Origin "https://codewhale-cors-check.invalid" and received reflected ACAO "${acao}" with credentials enabled.`,
             fixEstimateUsd: 65,
           }),
         );
@@ -423,10 +423,10 @@ export async function runStage3WebProber(params: {
     }
   }
 
-  // Ownership verification via /.well-known/secondread-verify.txt
+  // Ownership verification via /.well-known/codewhale-verify.txt
   if (params.ownershipToken && !ownershipVerified) {
     try {
-      const verifyUrl = `${startUrlObj.origin}/.well-known/secondread-verify.txt`;
+      const verifyUrl = `${startUrlObj.origin}/.well-known/codewhale-verify.txt`;
       const { response } = await safeFetch(verifyUrl, { method: 'GET' }, { ...params.ssrfOptions, timeoutMs: 5000 });
       if (response.ok) {
         const body = (await response.text()).trim();
@@ -459,7 +459,7 @@ export async function runStage3WebProber(params: {
     }
   } else if (discoveredEndpoints.size > 0 || supabaseUrl) {
     notes.push(
-      `Discovered ${discoveredEndpoints.size} endpoint(s)${supabaseUrl ? ' + Supabase URL' : ''} passively. Active read-only endpoint checks require domain ownership verification (/.well-known/secondread-verify.txt or x-secondread-verify header).`,
+      `Discovered ${discoveredEndpoints.size} endpoint(s)${supabaseUrl ? ' + Supabase URL' : ''} passively. Active read-only endpoint checks require domain ownership verification (/.well-known/codewhale-verify.txt or x-codewhale-verify header).`,
     );
   }
 
