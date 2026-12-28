@@ -65,7 +65,13 @@ export async function signInWithGoogleBetterAuth(): Promise<void> {
   });
 
   if (res?.error) {
-    throw new Error(res.error.message || 'Unable to start Google sign-in with Better Auth.');
+    const err = res.error as { message?: string; statusText?: string; status?: number };
+    const detail = err.message || err.statusText || (err.status ? `HTTP ${err.status}` : '');
+    throw new Error(
+      detail
+        ? `Google sign-in failed: ${detail}`
+        : 'Unable to start Google sign-in with Better Auth.',
+    );
   }
 }
 

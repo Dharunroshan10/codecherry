@@ -52,14 +52,29 @@ function getTrustedOrigins(): string[] {
   return Array.from(origins);
 }
 
-function buildPgPool(connectionString: string): Pool {
+function buildPgPool(rawConnectionString: string): Pool {
   const isLocal =
-    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+    rawConnectionString.includes('localhost') || rawConnectionString.includes('127.0.0.1');
+
+  // Remove sslmode query parameter so pg uses our explicit ssl option without self-signed cert failures on Supabase pooler.
+  let connectionString = rawConnectionString;
+  if (!isLocal) {
+    try {
+      const parsed = new URL(rawConnectionString);
+      parsed.searchParams.delete('sslmode');
+      parsed.searchParams.delete('uselibpqcompat');
+      connectionString = parsed.toString();
+    } catch {
+      connectionString = rawConnectionString;
+    }
+  }
+
   return new Pool({
     connectionString,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
     max: 5,
     idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
   });
 }
 
