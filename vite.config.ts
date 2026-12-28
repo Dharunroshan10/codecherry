@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const apiProxy = {
@@ -9,12 +9,34 @@ const apiProxy = {
   },
 };
 
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    proxy: apiProxy,
-  },
-  preview: {
-    proxy: apiProxy,
-  },
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const get = (key: string) => (process.env[key] ?? fileEnv[key] ?? '').trim();
+
+  // Safely bridge Vercel's Supabase integration env vars without exposing any secret/service_role keys.
+  const supabaseUrl =
+    get('VITE_SUPABASE_URL') ||
+    get('NEXT_PUBLIC_SUPABASE_URL') ||
+    get('SUPABASE_URL');
+  const supabasePublishableKey =
+    get('VITE_SUPABASE_PUBLISHABLE_KEY') ||
+    get('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+    get('SUPABASE_PUBLISHABLE_KEY') ||
+    get('VITE_SUPABASE_ANON_KEY') ||
+    get('NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
+    get('SUPABASE_ANON_KEY');
+
+  return {
+    plugins: [react()],
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(supabasePublishableKey),
+    },
+    server: {
+      proxy: apiProxy,
+    },
+    preview: {
+      proxy: apiProxy,
+    },
+  };
 });
