@@ -14,16 +14,11 @@ export function BrandMark({
   const activeAccent = accent ?? (highlighted ? 'green' : null);
 
   return (
-    <span
+    <img
+      src="/codewhale-mark.png"
+      alt="CodeWhale"
       className={`brand-mark ${activeAccent ? `brand-mark--${activeAccent}` : ''} ${className}`}
-      aria-hidden="true"
-    >
-      <img
-        src="/codewhale-mark.png"
-        alt=""
-        className="brand-mark__img"
-        draggable={false}
-      />
-    </span>
+      draggable={false}
+    />
   );
 }

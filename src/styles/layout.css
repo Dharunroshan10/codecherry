@@ -110,74 +110,40 @@
 }
 
 /* ---- Brand Mark (shifts accent color dynamically per hovered source) ---- */
-/* ---- CodeWhale Logo Mark (Pixel Whale + Interactive Hover Accent) ---- */
+/* ---- CodeWhale Logo Mark (Bare Transparent Whale — Zero Outline/Box) ---- */
 .brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 30%;
-  background: #050507;
-  border: 1px solid var(--border-strong);
-  overflow: hidden;
-  padding: 12%;
-  box-sizing: border-box;
+  display: block;
+  object-fit: contain;
+  background: transparent;
+  border: none;
+  padding: 0;
+  user-select: none;
   transition:
     transform var(--dur-settle) var(--spring-settle),
-    filter var(--dur-hover) var(--spring-settle),
-    border-color var(--dur-hover) var(--spring-settle),
-    background-color var(--dur-hover) var(--spring-settle);
-}
-
-.brand-mark__img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-  user-select: none;
-  transition: filter var(--dur-hover) var(--spring-settle);
+    filter var(--dur-hover) var(--spring-settle);
 }
 
 .brand-mark--green,
 .brand-mark--blue,
 .brand-mark--violet,
 .brand-mark--amber {
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
 .brand-mark--green {
-  background: var(--accent-green-soft);
-  border-color: var(--accent-green-border);
-  filter: drop-shadow(0 0 14px var(--accent-green-glow));
-}
-.brand-mark--green .brand-mark__img {
-  filter: drop-shadow(0 0 6px var(--accent-green)) brightness(1.08);
+  filter: drop-shadow(0 0 12px var(--accent-green)) brightness(1.1);
 }
 
 .brand-mark--blue {
-  background: var(--accent-blue-soft);
-  border-color: var(--accent-blue-border);
-  filter: drop-shadow(0 0 14px var(--accent-blue-glow));
-}
-.brand-mark--blue .brand-mark__img {
-  filter: drop-shadow(0 0 6px var(--accent-blue)) brightness(1.08);
+  filter: drop-shadow(0 0 12px var(--accent-blue)) brightness(1.1);
 }
 
 .brand-mark--violet {
-  background: var(--accent-violet-soft);
-  border-color: var(--accent-violet-border);
-  filter: drop-shadow(0 0 14px var(--accent-violet-glow));
-}
-.brand-mark--violet .brand-mark__img {
-  filter: drop-shadow(0 0 6px var(--accent-violet)) brightness(1.08);
+  filter: drop-shadow(0 0 12px var(--accent-violet)) brightness(1.1);
 }
 
 .brand-mark--amber {
-  background: var(--accent-amber-soft);
-  border-color: var(--accent-amber-border);
-  filter: drop-shadow(0 0 14px var(--accent-amber-glow));
-}
-.brand-mark--amber .brand-mark__img {
-  filter: drop-shadow(0 0 6px var(--accent-amber)) brightness(1.08);
+  filter: drop-shadow(0 0 12px var(--accent-amber)) brightness(1.1);
 }
 
 /* ---- Pure Monochrome Status Loaders ---- */
@@ -336,7 +302,7 @@
 
 .sidebar__brand:hover { background-color: var(--bg-hover); transform: translateY(-1px); }
 .sidebar__brand:active { transform: scale(0.97); }
-.sidebar__brand-mark { width: 26px; height: 26px; flex-shrink: 0; }
+.sidebar__brand-mark { width: 30px; height: auto; flex-shrink: 0; }
 .sidebar__brand-name { font-size: 0.95rem; font-weight: 600; letter-spacing: -0.022em; }
 
 .icon-btn {
@@ -595,7 +561,7 @@
 }
 
 .empty-state__hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
-.empty-state__mark { width: 48px; height: 48px; }
+.empty-state__mark { width: 108px; height: auto; margin-bottom: 4px; }
 
 /* Soft vertical fade-out luminance on display headline (Apple style!) */
 .empty-state__heading {
@@ -1831,7 +1797,7 @@
 .comment-card__body { padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
 .comment-card__author-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
 .comment-card__author-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.comment-card__author-mark { width: 22px; height: 22px; flex-shrink: 0; }
+.comment-card__author-mark { width: 24px; height: auto; flex-shrink: 0; }
 .comment-card__author-meta { font-size: 0.82rem; color: var(--text-muted); }
 .comment-card__title { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.015em; line-height: 1.35; color: var(--text-white); }
 .comment-card__summary { font-size: 0.92rem; line-height: 1.62; color: var(--text-body); max-width: 72ch; }
