@@ -93,11 +93,23 @@ export interface VerificationSummary {
   verifiedFixedTitles: Array<{ ruleId: string; file: string; title: string; fingerprint: string }>;
 }
 
+export interface PromptVersionTelemetry {
+  pass_a_version: string;
+  pass_b_version: string;
+  pass_c_version: string;
+  pass_a_model: string | null;
+  pass_b_model: string | null;
+  pass_c_model: string | null;
+  judge_drift_alerts: string[];
+  failover_events: string[];
+}
+
 export interface LlmTelemetry {
-  provider: 'anthropic' | 'gemini' | 'openai' | 'none';
+  provider: 'anthropic' | 'gemini' | 'vertex_express' | 'nvidia' | 'openai' | 'none';
   fastModel: string | null;
   reasoningModel: string | null;
-  llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+  judgeModel?: string | null;
+  llmStatus: 'live' | 'free_layer1_only' | 'fallback_no_key' | 'fallback_error';
   pass1Calls: number;
   pass2Calls: number;
   pass3Calls: number;
@@ -169,6 +181,8 @@ export interface ScanSummary {
   chunksCount?: number;
   verificationSummary?: VerificationSummary | null;
   llmTelemetry?: LlmTelemetry | null;
+  planTier?: 'free' | 'paid' | 'pro';
+  promptVersions?: PromptVersionTelemetry | null;
   score: number;
   mergeRiskScore?: number;
   blastRadiusSummary?: BlastRadiusSummary | null;

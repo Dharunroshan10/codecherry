@@ -55,7 +55,7 @@ describe('GitHub App PR Automation (webhooks, dedup, idempotent comments, Check 
   let nextCheckRunId = 900;
 
   before(async () => {
-    for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY']) {
+    for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'NVIDIA_API_KEY']) {
       savedKeys[k] = process.env[k];
       delete process.env[k];
     }

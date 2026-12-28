@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Queues-BullMQ%20%2B%20Redis-DC382D?logo=redis&logoColor=white" alt="BullMQ and Redis" />
   <img src="https://img.shields.io/badge/Vector%20Index-pgvector%20%2F%20SQLite-336791?logo=postgresql&logoColor=white" alt="pgvector and SQLite" />
   <img src="https://img.shields.io/badge/GitHub%20App-HMAC%20Webhooks-181717?logo=github&logoColor=white" alt="GitHub App" />
-  <img src="https://img.shields.io/badge/Tests-15%2F15%20Passing-0E6B47" alt="15/15 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-18%2F18%20Passing-0E6B47" alt="18/18 Tests Passing" />
 </p>
 
 <p align="center">
@@ -57,11 +57,13 @@ flowchart TB
         Idem["Idempotency-Key + scan_cache ($0 hits) + Credit Ledger"]
     end
 
-    subgraph Engine["4-Stage Multi-Scale Auditing Pipeline"]
-        S1["Stage 1: Deterministic Engine<br/>Secrets, SAST, CVEs, AI Slop"]
-        S2["Stage 2: AST Indexer & Graph<br/>Symbols, Edges, Blast Radius, Mermaid"]
-        S3["Stage 3: Live Web Prober (DAST)<br/>Headers, CSP, Cookies, Bundles, RLS"]
-        S4["Stage 4: Reachability Triage<br/>Cross-File Synthesis & Fix Prompts"]
+    subgraph Engine["2-Layer Hybrid Architecture (No-API Layer 1 -> Targeted AI Passes A/B/C)"]
+        S1["Layer 1 ($0 AI): Deterministic Scanners<br/>Secrets, SAST, CVEs, AI Slop & DAST Prober"]
+        S2["Layer 1 AST Graph: Symbols & Callers<br/>1-Hop ast_blast_radius & Mermaid"]
+        FreeGate{"Free Plan?"}
+        PassA["Layer 2 Pass A (Fast, temp 0.0)<br/>Deduplicate into <=3,500-token packets"]
+        PassB["Layer 2 Pass B (Reasoning, temp 0.1)<br/>Logic Review + Tool Fix Prompts"]
+        PassC["Layer 2 Pass C (Cross-Family Judge, temp 0.0)<br/>5 Checks, Confidence >=0.75, Hard Grounding"]
     end
 
     subgraph Storage["Persistence & Memory"]
@@ -86,19 +88,19 @@ flowchart TB
     Guard --> Idem
 
     Idem --> S1
-    S1 --> S2
-    S2 --> S3
-    S3 --> S4
-    Mem -. "suppress & guide" .-> S4
+    S1 --> S2 --> FreeGate
+    FreeGate -- "Yes ($0 AI)" --> Report
+    FreeGate -- "Paid / Unlocked" --> PassA --> PassB --> PassC
+    Mem -. "suppress & guide" .-> PassB
 
     S1 --> DB
     S2 --> DB
-    S4 --> DB
+    PassC --> DB
 
-    S4 --> SSE
-    S4 --> Report
+    PassC --> SSE
+    PassC --> Report
     DB --> Chat
-    S4 --> PRComment
+    PassC --> PRComment
     GHDB --> PRComment
 ```
 
@@ -263,6 +265,7 @@ Embedded SQLite initializes automatically under `.codewhale-data/`. For PostgreS
 | [0003_production_billing_and_queues.sql](supabase/migrations/0003_production_billing_and_queues.sql) | `credit_accounts`, `credit_transactions`, `scan_cache`, `idempotency_keys`, DLQ metadata |
 | [0004_flagship_audit_features.sql](supabase/migrations/0004_flagship_audit_features.sql) | Blast Radius, Merge Risk, Mermaid diagram, `dismissed_rules`, AI Slop & reachability columns |
 | [0005_github_app_pr_automation.sql](supabase/migrations/0005_github_app_pr_automation.sql) | `github_installations`, `pr_audit_runs` (`UNIQUE(repo_full_name, pr_number, head_sha)`), `pr_inline_comments` |
+| [0006_hybrid_2layer_architecture.sql](supabase/migrations/0006_hybrid_2layer_architecture.sql) | `plan_tier`, `stage_1_findings_json`, `stage_3_issues_json`, and `prompt_versions_json` telemetry |
 
 ---
 
@@ -327,6 +330,7 @@ npm run test:engine        # All 4 integration test suites (15/15 passing)
 | [flagshipFeatures.test.ts](server/__tests__/flagshipFeatures.test.ts) | Blast Radius, Merge Risk, AI Slop, dead-code reachability pruning, Semantic Stacks, Mermaid flowchart, `Dismiss & Learn` Team Memory persistence (2/2) |
 | [githubPrAutomation.test.ts](server/__tests__/githubPrAutomation.test.ts) | Invalid HMAC `401`, draft skip, RS256 App JWT & token caching, live PR scan + cross-file Blast Radius, duplicate `head_sha` dedup, in-place `PATCH` summary comment, Check Run `action_required`, installation upsert/delete (3/3) |
 | [productionApi.test.ts](server/__tests__/productionApi.test.ts) | HMAC billing webhook idempotency, `Idempotency-Key`, `$0` `scan_cache` hits, `WAITING_FOR_CREDITS`, `/api/health/queues` metrics (3/3) |
+| [hybridArchitecture.test.ts](server/__tests__/hybridArchitecture.test.ts) | Layer 1 Free `$0` gate, Pass A/B/C JSON contracts (`<=3500` tokens), cross-family Judge routing, 429 NVIDIA NIM failover, all 4 runtime guardrails (3/3) |
 
 ---
 

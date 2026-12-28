@@ -225,6 +225,10 @@ export class AuditDatabase {
       "ALTER TABLE audit_findings ADD COLUMN is_ai_slop INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE audit_findings ADD COLUMN suppression_hash TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE audit_findings ADD COLUMN symbol_signature TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE audit_runs ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'free'",
+      "ALTER TABLE audit_runs ADD COLUMN stage_1_findings_json TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE audit_runs ADD COLUMN stage_3_issues_json TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE audit_runs ADD COLUMN prompt_versions_json TEXT",
     ];
     for (const sql of additiveColumns) {
       try {
@@ -296,6 +300,7 @@ export class AuditDatabase {
         is_partial = ?, skipped_breakdown = ?, score = ?, merge_risk_score = ?, blast_radius_summary = ?,
         architecture_mermaid = ?, repo_rules_loaded = ?, suppressed_count = ?, unreachable_filtered_count = ?,
         verdict = ?, total_fix_usd = ?, counts = ?, verification_summary = ?, llm_telemetry = ?, notes = ?,
+        plan_tier = ?, stage_1_findings_json = ?, stage_3_issues_json = ?, prompt_versions_json = ?,
         symbols_count = ?, edges_count = ?, chunks_count = ?, error_message = ?,
         updated_at = ?, completed_at = ?
       WHERE id = ?
@@ -327,6 +332,10 @@ export class AuditDatabase {
       report.verificationSummary ? JSON.stringify(report.verificationSummary) : null,
       report.llmTelemetry ? JSON.stringify(report.llmTelemetry) : null,
       JSON.stringify(report.notes),
+      report.planTier ?? 'free',
+      JSON.stringify(report.stage1FindingsJson ?? []),
+      JSON.stringify(report.stage3ReviewedIssues ?? []),
+      report.promptVersions ? JSON.stringify(report.promptVersions) : null,
       report.symbolsCount,
       report.edgesCount,
       report.chunksCount,
@@ -655,6 +664,10 @@ export class AuditDatabase {
       notes: JSON.parse(String(row.notes)),
       verificationSummary: row.verification_summary ? JSON.parse(String(row.verification_summary)) : null,
       llmTelemetry: row.llm_telemetry ? JSON.parse(String(row.llm_telemetry)) : null,
+      planTier: (row.plan_tier ? String(row.plan_tier) : 'free') as AuditReport['planTier'],
+      stage1FindingsJson: row.stage_1_findings_json ? JSON.parse(String(row.stage_1_findings_json)) : [],
+      stage3ReviewedIssues: row.stage_3_issues_json ? JSON.parse(String(row.stage_3_issues_json)) : [],
+      promptVersions: row.prompt_versions_json ? JSON.parse(String(row.prompt_versions_json)) : null,
       symbolsCount: Number(row.symbols_count),
       edgesCount: Number(row.edges_count),
       chunksCount: Number(row.chunks_count),

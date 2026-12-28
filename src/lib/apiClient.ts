@@ -3,6 +3,7 @@ import type {
   ChatCitation,
   DismissedRuleRecord,
   LlmTelemetry,
+  PromptVersionTelemetry,
   ScanDepth,
   ScanSourceKind,
   ScanSummary,
@@ -17,8 +18,11 @@ export interface EngineHealth {
   indexBackend: string;
   dockerSandboxEnabled: boolean;
   llmProvider: string;
+  failoverProvider?: string | null;
+  providerChain?: string[];
   fastModel: string | null;
   reasoningModel: string | null;
+  judgeModel?: string | null;
 }
 
 export interface ServerAuditReport {
@@ -53,6 +57,8 @@ export interface ServerAuditReport {
   notes: string[];
   verificationSummary?: VerificationSummary | null;
   llmTelemetry?: LlmTelemetry | null;
+  planTier?: 'free' | 'paid' | 'pro';
+  promptVersions?: PromptVersionTelemetry | null;
   symbolsCount: number;
   edgesCount: number;
   chunksCount: number;
@@ -112,6 +118,8 @@ export function mapReportToScanSummary(
     chunksCount: report.chunksCount,
     verificationSummary: report.verificationSummary,
     llmTelemetry: report.llmTelemetry,
+    planTier: report.planTier,
+    promptVersions: report.promptVersions ?? null,
     score: report.score,
     mergeRiskScore: report.mergeRiskScore ?? 0,
     blastRadiusSummary: report.blastRadiusSummary ?? null,

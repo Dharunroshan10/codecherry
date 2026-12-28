@@ -238,11 +238,75 @@ export interface VerificationSummary {
   verifiedFixedTitles: Array<{ ruleId: string; file: string; title: string; fingerprint: string }>;
 }
 
+export interface Stage1NoApiFinding {
+  fingerprint: string;
+  rule_id: string;
+  severity: SeverityLevel;
+  category: string;
+  title: string;
+  file_path: string;
+  line: number;
+  end_line: number;
+  symbol?: string;
+  evidence: string;
+  verified_by: 'deterministic_probe' | 'static_rule';
+  ast_blast_radius: {
+    callers: string[];
+    imports: string[];
+  };
+  code_slice: string;
+}
+
+export interface Stage2CodeSlice {
+  file_path: string;
+  lines: string;
+  code: string;
+}
+
+export interface Stage2LlmContextPacket {
+  packet_id: string;
+  root_cause_label: string;
+  priority_tier: 1 | 2 | 3;
+  token_budget: 3500;
+  target_tool: 'cursor' | 'lovable' | 'bolt' | 'replit';
+  verified_static_findings: Stage1NoApiFinding[];
+  code_slices: Stage2CodeSlice[];
+  repo_patterns: string[];
+}
+
+export interface Stage3FinalReviewedIssue {
+  id: string;
+  rank: number;
+  severity: SeverityLevel;
+  confidence: number;
+  verified_by: 'deterministic_probe' | 'static_rule' | 'llm_judge';
+  title: string;
+  plain_english_risk: string;
+  location: string;
+  blast_radius_files: string[];
+  evidence_proof: string;
+  fix_prompt: string;
+  verification_check: string;
+  status: 'UNRESOLVED';
+}
+
+export interface PromptVersionTelemetry {
+  pass_a_version: string;
+  pass_b_version: string;
+  pass_c_version: string;
+  pass_a_model: string | null;
+  pass_b_model: string | null;
+  pass_c_model: string | null;
+  judge_drift_alerts: string[];
+  failover_events: string[];
+}
+
 export interface LlmTelemetry {
-  provider: 'anthropic' | 'gemini' | 'openai' | 'none';
+  provider: 'anthropic' | 'gemini' | 'vertex_express' | 'nvidia' | 'openai' | 'none';
   fastModel: string | null;
   reasoningModel: string | null;
-  llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+  judgeModel?: string | null;
+  llmStatus: 'live' | 'free_layer1_only' | 'fallback_no_key' | 'fallback_error';
   pass1Calls: number;
   pass2Calls: number;
   pass3Calls: number;
@@ -276,6 +340,9 @@ export interface AuditStartRequest {
   uploadedDir?: string;
   depth: ScanDepth;
   mode?: AuditMode;
+  planTier?: 'free' | 'paid' | 'pro';
+  targetTool?: 'cursor' | 'lovable' | 'bolt' | 'replit';
+  unlockLayer2?: boolean;
   ownershipToken?: string;
   maxFiles?: number;
   parentAuditId?: string;
@@ -332,6 +399,10 @@ export interface AuditReport {
   notes: string[];
   verificationSummary?: VerificationSummary | null;
   llmTelemetry?: LlmTelemetry | null;
+  planTier?: 'free' | 'paid' | 'pro';
+  stage1FindingsJson?: Stage1NoApiFinding[];
+  stage3ReviewedIssues?: Stage3FinalReviewedIssue[];
+  promptVersions?: PromptVersionTelemetry | null;
   symbolsCount: number;
   edgesCount: number;
   chunksCount: number;

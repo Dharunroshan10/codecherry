@@ -31,6 +31,7 @@ before(async () => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.GOOGLE_API_KEY;
   delete process.env.OPENAI_API_KEY;
+  delete process.env.NVIDIA_API_KEY;
 
   tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-flagship-'));
   repoDir = path.join(tempRoot, 'sample-saas');

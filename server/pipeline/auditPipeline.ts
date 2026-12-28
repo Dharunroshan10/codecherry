@@ -24,6 +24,10 @@ import { chunkFileByAst } from '../stage2/chunker.ts';
 import { syncChunksToPgVector } from '../stage2/pgvectorStore.ts';
 import { correlateRuntimeToStatic } from '../stage3/correlator.ts';
 import { runStage3WebProber } from '../stage3/webProber.ts';
+import { HybridRpmTpmLimiter } from '../queue/redisLimiter.ts';
+import { ProductionLedger } from '../storage/productionLedger.ts';
+import { runTwoLayerHybridEngine } from '../stage4/hybridPipeline.ts';
+import { LlmGateway } from '../stage4/llmGateway.ts';
 import { detectLlmConfig } from '../stage4/llmRouter.ts';
 import { runPass2Architecture } from '../stage4/pass2Architecture.ts';
 import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
@@ -50,6 +54,7 @@ export async function executeAuditPipeline(
   auditId: string,
   req: AuditStartRequest,
   emit: EmitFn,
+  options?: { gateway?: LlmGateway; userId?: string },
 ): Promise<void> {
   let workspace: GitWorkspaceInfo | null = null;
   let cleanupDir: string | null = null;
@@ -427,16 +432,16 @@ export async function executeAuditPipeline(
       notes.push(`Suppressed ${suppressedCount} finding(s) via Team Memory / repository rules.`);
     }
 
-    // Feature 5B: Reachability filter (deterministic dead-code pruning + LLM reachability-only check)
+    // Feature 5B: Deterministic dead-code pruning BEFORE AI calls (protect API credits on all tiers)
     const reachVerified = await verifyReachabilityWithLlm({
       findings: unsuppressedCandidates,
       repoRules,
-      llmConfig,
+      llmConfig: { ...llmConfig, provider: 'none' },
       telemetry,
     });
     if (reachVerified.filteredUnreachableCount > 0) {
       notes.push(
-        `Filtered ${reachVerified.filteredUnreachableCount} unreachable/dead-code false positive(s) before prompt generation.`,
+        `Filtered ${reachVerified.filteredUnreachableCount} unreachable/dead-code false positive(s) before Layer 2 triage.`,
       );
     }
 
@@ -461,8 +466,53 @@ export async function executeAuditPipeline(
       };
     });
 
+    // Strict 2-Layer Hybrid Architecture (Layer 1 No-API -> Layer 2 Targeted AI Pass A / B / C Judge)
+    const effectivePlanTier: 'free' | 'paid' | 'pro' =
+      req.unlockLayer2 || req.planTier === 'paid' || req.planTier === 'pro'
+        ? (req.planTier === 'pro' ? 'pro' : 'paid')
+        : 'free';
+    const targetTool: 'cursor' | 'lovable' | 'bolt' | 'replit' = req.targetTool ?? 'cursor';
+
+    const gateway =
+      options?.gateway ??
+      new LlmGateway(
+        new HybridRpmTpmLimiter({
+          maxRpm: Number(process.env.MAX_AI_RPM || 60),
+          maxTpm: Number(process.env.MAX_AI_TPM || 120_000),
+          maxDailyRequests: Number(process.env.MAX_DAILY_AI_REQUESTS || 5_000),
+        }),
+        new ProductionLedger(db.db),
+      );
+
+    if (effectivePlanTier !== 'free') {
+      emit({
+        type: 'stage',
+        stage: 'stage4',
+        label: 'Layer 2 (Pass A/B/C): Triage, logic review, and cross-family verification...',
+        percent: 90,
+        filesScanned: collectedFiles.length,
+        totalFiles: collectedFiles.length,
+        cacheHitRatio,
+      });
+    }
+
+    const hybrid = await runTwoLayerHybridEngine({
+      auditId,
+      userId: options?.userId,
+      planTier: effectivePlanTier,
+      targetTool,
+      gateway,
+      layer1Candidates: enrichedCandidates,
+      files: collectedFiles,
+      symbols: allSymbols,
+      edges: allEdges,
+      blastByFile: graphResult.blastByFile,
+      targetWebUrl,
+      telemetry,
+    });
+
     const synthesized = runPass3Synthesis({
-      candidates: enrichedCandidates,
+      candidates: hybrid.findings,
       falsePositiveKeys: new Set(),
       confidenceOverrides: new Map(),
       repoGuidance: repoRules.customGuidance,
@@ -518,6 +568,10 @@ export async function executeAuditPipeline(
       notes: [...notes, ...telemetry.notes],
       verificationSummary,
       llmTelemetry: telemetry,
+      planTier: effectivePlanTier,
+      stage1FindingsJson: hybrid.stage1Findings,
+      stage3ReviewedIssues: hybrid.stage3Issues,
+      promptVersions: hybrid.promptVersions,
       symbolsCount: allSymbols.length,
       edgesCount: allEdges.length,
       chunksCount: allChunks.length,

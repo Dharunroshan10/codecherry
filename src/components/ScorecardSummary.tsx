@@ -85,6 +85,11 @@ export function ScorecardSummary({
               {(scan.suppressedCount ?? 0) > 0
                 ? ` · ${scan.suppressedCount} suppressed`
                 : ''}
+              {scan.planTier === 'free'
+                ? ' · Layer 1 ($0 AI)'
+                : scan.llmTelemetry?.llmStatus === 'live'
+                  ? ' · Layer 2 AI Verified'
+                  : ''}
               {scan.totalFixUsd > 0 ? ` · Est. fix $${scan.totalFixUsd}` : ''}
             </p>
           </div>
@@ -300,6 +305,24 @@ export function ScorecardSummary({
                 <p style={{ marginTop: 4, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
                   Index graph: {scan.symbolsCount} symbols · {scan.edgesCount ?? 0} edges ·{' '}
                   {scan.chunksCount ?? 0} AST chunks
+                </p>
+              )}
+              {scan.promptVersions && (
+                <p style={{ marginTop: 4, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                  Pipeline: {scan.planTier === 'free' ? 'Layer 1 Deterministic ($0 LLM spend)' : '2-Layer Hybrid (Pass A → B → C Judge)'}
+                  {scan.promptVersions.pass_a_model ? ` · A: ${scan.promptVersions.pass_a_model} (${scan.promptVersions.pass_a_version})` : ''}
+                  {scan.promptVersions.pass_b_model ? ` · B: ${scan.promptVersions.pass_b_model} (${scan.promptVersions.pass_b_version})` : ''}
+                  {scan.promptVersions.pass_c_model ? ` · C: ${scan.promptVersions.pass_c_model} (${scan.promptVersions.pass_c_version})` : ''}
+                </p>
+              )}
+              {scan.promptVersions?.failover_events && scan.promptVersions.failover_events.length > 0 && (
+                <p style={{ marginTop: 4, color: 'var(--accent-amber)', fontSize: '0.8rem' }}>
+                  Provider failover: {scan.promptVersions.failover_events.join(' | ')}
+                </p>
+              )}
+              {scan.promptVersions?.judge_drift_alerts && scan.promptVersions.judge_drift_alerts.length > 0 && (
+                <p style={{ marginTop: 4, color: 'var(--accent-amber)', fontSize: '0.8rem' }}>
+                  Guardrail alerts: {scan.promptVersions.judge_drift_alerts.join(' · ')}
                 </p>
               )}
               {scan.notes.map((note) => (

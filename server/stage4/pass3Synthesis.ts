@@ -204,10 +204,17 @@ export function runPass3Synthesis(params: {
     return b.fixEstimateUsd - a.fixEstimateUsd;
   });
 
+  const seenIds = new Set<string>();
   const findings: NormalizedFinding[] = sorted.map((item, idx) => {
     const toolPrompts = buildToolPromptsForFinding(item, params.repoGuidance);
+    let uniqueId = item.id;
+    if (seenIds.has(uniqueId)) {
+      uniqueId = `${item.id}-${idx + 1}`;
+    }
+    seenIds.add(uniqueId);
     return {
       ...item,
+      id: uniqueId,
       rank: idx + 1,
       verificationStatus: 'NEW',
       toolPrompts,

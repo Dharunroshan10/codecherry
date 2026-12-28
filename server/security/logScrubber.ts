@@ -12,6 +12,8 @@ const SECRET_SCRUB_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /\b(?:pk_live|rk_live|whsec)_[A-Za-z0-9]{16,}\b/g, replacement: '[REDACTED_STRIPE_KEY]' },
   { re: /\bAKIA[0-9A-Z]{16}\b/g, replacement: '[REDACTED_AWS_KEY]' },
   { re: /\bAIza[0-9A-Za-z\-_]{30,}\b/g, replacement: '[REDACTED_GOOGLE_KEY]' },
+  { re: /\bAQ\.[A-Za-z0-9\-_.]{20,}\b/g, replacement: '[REDACTED_VERTEX_KEY]' },
+  { re: /\bnvapi-[A-Za-z0-9\-_]{20,}\b/g, replacement: '[REDACTED_NVIDIA_KEY]' },
   { re: /\bxox[baprs]-[0-9A-Za-z-]{16,}\b/g, replacement: '[REDACTED_SLACK_TOKEN]' },
   { re: /\bSG\.[A-Za-z0-9\-_]{16,}\.[A-Za-z0-9\-_]{16,}\b/g, replacement: '[REDACTED_SENDGRID_KEY]' },
   { re: /\bre_[A-Za-z0-9_]{20,}\b/g, replacement: '[REDACTED_RESEND_KEY]' },
@@ -44,7 +46,7 @@ export function redactLineSecrets(line: string): string {
   let out = line;
   // Redact obvious quoted secret values while preserving key prefix for readability
   out = out.replace(
-    /\b(sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9\-_]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{20,}|whsec_[A-Za-z0-9]{10,}|re_[A-Za-z0-9_]{14,}|eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{8,})\b/g,
+    /\b(sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9\-_]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{20,}|AQ\.[A-Za-z0-9\-_.]{20,}|nvapi-[A-Za-z0-9\-_]{20,}|whsec_[A-Za-z0-9]{10,}|re_[A-Za-z0-9_]{14,}|eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{8,})\b/g,
     (m) => redactSecretValue(m),
   );
   out = out.replace(

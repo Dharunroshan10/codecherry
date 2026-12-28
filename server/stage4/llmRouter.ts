@@ -1,56 +1,107 @@
 import { scrubSecrets } from '../security/logScrubber.ts';
 import type { LlmTelemetry } from '../types.ts';
 
-export type ModelTier = 'fast' | 'reasoning';
+export type ModelTier = 'fast' | 'reasoning' | 'judge';
 
 export interface LlmProviderConfig {
   provider: LlmTelemetry['provider'];
   fastModel: string | null;
   reasoningModel: string | null;
+  judgeModel?: string | null;
   apiKey: string | null;
   baseUrl: string | null;
 }
 
-export function detectLlmConfig(): LlmProviderConfig {
-  const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
+export function buildGoogleProviderConfig(apiKey: string): LlmProviderConfig {
+  const useVertex = process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true';
+  return {
+    provider: useVertex ? 'vertex_express' : 'gemini',
+    fastModel:
+      process.env.GOOGLE_FAST_MODEL?.trim() ||
+      process.env.AUDIT_FAST_MODEL?.trim() ||
+      'gemini-flash-lite-latest',
+    reasoningModel:
+      process.env.GOOGLE_REASONING_MODEL?.trim() ||
+      process.env.AUDIT_REASONING_MODEL?.trim() ||
+      'gemini-2.5-flash',
+    judgeModel:
+      process.env.GOOGLE_JUDGE_MODEL?.trim() ||
+      process.env.AUDIT_JUDGE_MODEL?.trim() ||
+      'gemini-2.5-flash',
+    apiKey,
+    baseUrl: useVertex
+      ? 'https://aiplatform.googleapis.com/v1/publishers/google'
+      : 'https://generativelanguage.googleapis.com/v1beta',
+  };
+}
+
+export function buildNvidiaProviderConfig(apiKey: string): LlmProviderConfig {
+  return {
+    provider: 'nvidia',
+    fastModel:
+      process.env.NVIDIA_FAST_MODEL?.trim() ||
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+    reasoningModel:
+      process.env.NVIDIA_REASONING_MODEL?.trim() ||
+      'qwen/qwen4-35b-a3b',
+    judgeModel:
+      process.env.NVIDIA_JUDGE_MODEL?.trim() ||
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+    apiKey,
+    baseUrl: (process.env.NVIDIA_BASE_URL?.trim() || 'https://integrate.api.nvidia.com/v1').replace(/\/+$/, ''),
+  };
+}
+
+export function buildAnthropicProviderConfig(apiKey: string): LlmProviderConfig {
+  const baseModel = process.env.ANTHROPIC_MODEL?.trim() || 'claude-3-5-sonnet-20241022';
+  return {
+    provider: 'anthropic',
+    fastModel: process.env.AUDIT_FAST_MODEL?.trim() || 'claude-3-5-haiku-20241022',
+    reasoningModel: process.env.AUDIT_REASONING_MODEL?.trim() || baseModel,
+    judgeModel: process.env.AUDIT_JUDGE_MODEL?.trim() || baseModel,
+    apiKey,
+    baseUrl: (process.env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/i, ''),
+  };
+}
+
+export function buildOpenAiProviderConfig(apiKey: string): LlmProviderConfig {
+  return {
+    provider: 'openai',
+    fastModel: process.env.AUDIT_FAST_MODEL?.trim() || 'gpt-4o-mini',
+    reasoningModel: process.env.AUDIT_REASONING_MODEL?.trim() || 'o3-mini',
+    judgeModel: process.env.AUDIT_JUDGE_MODEL?.trim() || 'gpt-4o-mini',
+    apiKey,
+    baseUrl: (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+  };
+}
+
+/**
+ * Returns the ordered failover chain:
+ * Primary Google/Anthropic/OpenAI -> Automatic NVIDIA NIM failover on credit exhaustion / 429 / 5xx.
+ */
+export function resolveAllLlmProviders(): LlmProviderConfig[] {
+  const providers: LlmProviderConfig[] = [];
   const geminiKey = process.env.GOOGLE_API_KEY?.trim() || null;
+  const nvidiaKey = (process.env.NVIDIA_API_KEY || process.env.NVIDIA_NIM_API_KEY)?.trim() || null;
+  const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
   const openaiKey = process.env.OPENAI_API_KEY?.trim() || null;
 
-  if (anthropicKey) {
-    const baseModel = process.env.ANTHROPIC_MODEL?.trim() || 'claude-3-5-sonnet-20241022';
-    return {
-      provider: 'anthropic',
-      fastModel: process.env.AUDIT_FAST_MODEL?.trim() || 'claude-3-5-haiku-20241022',
-      reasoningModel: process.env.AUDIT_REASONING_MODEL?.trim() || baseModel,
-      apiKey: anthropicKey,
-      baseUrl: (process.env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com').replace(/\/+$/, ''),
-    };
-  }
+  if (geminiKey) providers.push(buildGoogleProviderConfig(geminiKey));
+  if (openaiKey) providers.push(buildOpenAiProviderConfig(openaiKey));
+  if (nvidiaKey) providers.push(buildNvidiaProviderConfig(nvidiaKey));
+  if (anthropicKey) providers.push(buildAnthropicProviderConfig(anthropicKey));
 
-  if (geminiKey) {
-    return {
-      provider: 'gemini',
-      fastModel: process.env.AUDIT_FAST_MODEL?.trim() || 'gemini-2.0-flash',
-      reasoningModel: process.env.AUDIT_REASONING_MODEL?.trim() || 'gemini-2.5-pro-preview-03-25',
-      apiKey: geminiKey,
-      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    };
-  }
+  return providers;
+}
 
-  if (openaiKey) {
-    return {
-      provider: 'openai',
-      fastModel: process.env.AUDIT_FAST_MODEL?.trim() || 'gpt-4o-mini',
-      reasoningModel: process.env.AUDIT_REASONING_MODEL?.trim() || 'o3-mini',
-      apiKey: openaiKey,
-      baseUrl: (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
-    };
-  }
-
+export function detectLlmConfig(): LlmProviderConfig {
+  const all = resolveAllLlmProviders();
+  if (all.length > 0) return all[0];
   return {
     provider: 'none',
     fastModel: null,
     reasoningModel: null,
+    judgeModel: null,
     apiKey: null,
     baseUrl: null,
   };
@@ -62,6 +113,7 @@ export interface LlmCallResult {
   completionTokens: number;
   model: string;
   provider: LlmTelemetry['provider'];
+  finishReason: string | null;
 }
 
 export async function callRoutedLlm(params: {
@@ -70,6 +122,9 @@ export async function callRoutedLlm(params: {
   prompt: string;
   maxTokens?: number;
   timeoutMs?: number;
+  temperature?: number;
+  jsonMode?: boolean;
+  modelOverride?: string;
   config?: LlmProviderConfig;
 }): Promise<LlmCallResult> {
   const cfg = params.config ?? detectLlmConfig();
@@ -77,9 +132,17 @@ export async function callRoutedLlm(params: {
     throw new Error('NO_LLM_KEY');
   }
 
-  const model = (params.tier === 'fast' ? cfg.fastModel : cfg.reasoningModel) ?? '';
-  const maxTokens = params.maxTokens ?? 1400;
-  const timeoutMs = params.timeoutMs ?? 20_000;
+  const model =
+    params.modelOverride ||
+    (params.tier === 'fast'
+      ? cfg.fastModel
+      : params.tier === 'judge'
+        ? cfg.judgeModel ?? cfg.fastModel ?? cfg.reasoningModel
+        : cfg.reasoningModel) ||
+    '';
+  const maxTokens = params.maxTokens ?? 1800;
+  const timeoutMs = params.timeoutMs ?? 25_000;
+  const temperature = params.temperature ?? 0.1;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -96,6 +159,7 @@ export async function callRoutedLlm(params: {
         body: JSON.stringify({
           model,
           max_tokens: maxTokens,
+          temperature,
           system: params.system,
           messages: [{ role: 'user', content: params.prompt }],
         }),
@@ -105,6 +169,7 @@ export async function callRoutedLlm(params: {
         throw new Error(`Anthropic HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
       }
       const data = (await res.json()) as {
+        stop_reason?: string;
         content?: Array<{ type: string; text?: string }>;
         usage?: { input_tokens?: number; output_tokens?: number };
       };
@@ -118,10 +183,11 @@ export async function callRoutedLlm(params: {
         completionTokens: data.usage?.output_tokens ?? 0,
         model,
         provider: 'anthropic',
+        finishReason: data.stop_reason ?? null,
       };
     }
 
-    if (cfg.provider === 'gemini') {
+    if (cfg.provider === 'gemini' || cfg.provider === 'vertex_express') {
       const endpoint = `${cfg.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -130,7 +196,11 @@ export async function callRoutedLlm(params: {
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: params.system }] },
           contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
-          generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+          generationConfig: {
+            maxOutputTokens: maxTokens,
+            temperature,
+            ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+          },
         }),
       });
       if (!res.ok) {
@@ -138,10 +208,14 @@ export async function callRoutedLlm(params: {
         throw new Error(`Gemini HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
       }
       const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{
+          finishReason?: string;
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
       };
-      const text = (data.candidates?.[0]?.content?.parts ?? [])
+      const cand = data.candidates?.[0];
+      const text = (cand?.content?.parts ?? [])
         .map((p) => p.text ?? '')
         .join('\n');
       return {
@@ -149,11 +223,29 @@ export async function callRoutedLlm(params: {
         promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
         completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
         model,
-        provider: 'gemini',
+        provider: cfg.provider,
+        finishReason: cand?.finishReason ?? null,
       };
     }
 
-    // OpenAI-compatible
+    // OpenAI-compatible & NVIDIA NIM
+    const bodyPayload: Record<string, unknown> = {
+      model,
+      max_tokens: maxTokens,
+      temperature,
+      messages: [
+        { role: 'system', content: params.system },
+        { role: 'user', content: params.prompt },
+      ],
+    };
+    if (cfg.provider === 'nvidia' && params.jsonMode) {
+      // Keep NVIDIA Nemotron/Qwen fast & strict JSON without hidden reasoning token exhaustion
+      bodyPayload.chat_template_kwargs = { enable_thinking: false };
+    }
+    if (cfg.provider === 'openai' && params.jsonMode) {
+      bodyPayload.response_format = { type: 'json_object' };
+    }
+
     const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -161,34 +253,38 @@ export async function callRoutedLlm(params: {
         Authorization: `Bearer ${cfg.apiKey}`,
       },
       signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: params.system },
-          { role: 'user', content: params.prompt },
-        ],
-      }),
+      body: JSON.stringify(bodyPayload),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new Error(`OpenAI HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
+      throw new Error(`${cfg.provider === 'nvidia' ? 'NVIDIA' : 'OpenAI'} HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
     }
     const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        finish_reason?: string;
+        message?: { content?: string | null; reasoning_content?: string | null };
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    const choice = data.choices?.[0];
+    const contentText = choice?.message?.content ?? choice?.message?.reasoning_content ?? '';
     return {
-      text: data.choices?.[0]?.message?.content ?? '',
+      text: contentText,
       promptTokens: data.usage?.prompt_tokens ?? 0,
       completionTokens: data.usage?.completion_tokens ?? 0,
       model,
-      provider: 'openai',
+      provider: cfg.provider,
+      finishReason: choice?.finish_reason ?? null,
     };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function isTruncatedFinishReason(reason: string | null | undefined): boolean {
+  if (!reason) return false;
+  const upper = reason.toUpperCase();
+  return upper === 'MAX_TOKENS' || upper === 'LENGTH' || upper === 'MAX_OUTPUT_TOKENS';
 }
 
 export function extractJsonFromText<T>(raw: string): T | null {

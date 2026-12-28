@@ -14,8 +14,13 @@ let tempRoot: string;
 let targetServer: http.Server;
 let targetUrl: string;
 const WEBHOOK_SECRET = 'test_billing_hmac_secret_xyz';
+const savedLlmEnv: Record<string, string | undefined> = {};
 
 before(async () => {
+  for (const k of ['ANTHROPIC_API_KEY', 'GOOGLE_API_KEY', 'OPENAI_API_KEY', 'NVIDIA_API_KEY']) {
+    savedLlmEnv[k] = process.env[k];
+    delete process.env[k];
+  }
   process.env.BILLING_WEBHOOK_SECRET = WEBHOOK_SECRET;
   process.env.MAX_DAILY_AI_REQUESTS = '50';
   tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-prod-test-'));
@@ -37,6 +42,10 @@ before(async () => {
 });
 
 after(async () => {
+  for (const [k, v] of Object.entries(savedLlmEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   server?.close();
   targetServer?.close();
   await created?.close();

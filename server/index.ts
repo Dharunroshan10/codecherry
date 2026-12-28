@@ -5,6 +5,7 @@ import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { answerGroundedQuestion } from './chat/groundedChat.ts';
+import { loadDotEnv } from './envLoader.ts';
 import {
   GithubAppClient,
   isGithubAppReady,
@@ -28,7 +29,7 @@ import { createRateLimiter } from './security/rateLimiter.ts';
 import { assertSafePublicUrl, SsrfError } from './security/ssrfGuard.ts';
 import { resolveAuthUser, sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
 import { LlmGateway } from './stage4/llmGateway.ts';
-import { detectLlmConfig } from './stage4/llmRouter.ts';
+import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
 import { AuditDatabase } from './storage/database.ts';
 import { ProductionLedger, type PriorityLane } from './storage/productionLedger.ts';
 import type { AuditMode, AuditReport, AuditStartRequest, ScanDepth } from './types.ts';
@@ -46,6 +47,8 @@ const StartAuditSchema = z.object({
   depth: z.enum(['fast', 'quick', 'deep']).default('deep'),
   mode: z.enum(['diff', 'full', 'url', 'archive']).optional(),
   lane: z.enum(['paid_rescan', 'paid_audit', 'free_preview']).optional(),
+  planTier: z.enum(['free', 'paid', 'pro']).optional(),
+  targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
   maxFiles: z.coerce.number().int().min(1).max(5000).optional(),
   sourceLabel: z.string().max(180).optional(),
 });
@@ -130,6 +133,10 @@ function makeInitialReport(params: {
     notes: [],
     verificationSummary: null,
     llmTelemetry: null,
+    planTier: 'free',
+    stage1FindingsJson: [],
+    stage3ReviewedIssues: [],
+    promptVersions: null,
     symbolsCount: 0,
     edgesCount: 0,
     chunksCount: 0,
@@ -152,6 +159,7 @@ export function createApp(options?: {
   const githubConfig = loadGithubAppConfig(options?.github);
   const githubStore = new GithubStore(db.db);
   const githubClient = new GithubAppClient(githubConfig);
+  let llmGatewayRef!: LlmGateway;
   const queue = new MultiLaneAuditQueue(
     db,
     ledger,
@@ -165,7 +173,7 @@ export function createApp(options?: {
             job: req.prAudit,
             emit,
           })
-        : executeAuditPipeline(db, auditId, req, emit),
+        : executeAuditPipeline(db, auditId, req, emit, { gateway: llmGatewayRef }),
     process.env.REDIS_URL?.trim() || undefined,
   );
   const limiter = new HybridRpmTpmLimiter({
@@ -175,6 +183,7 @@ export function createApp(options?: {
     redis: queue.redis,
   });
   const llmGateway = new LlmGateway(limiter, ledger);
+  llmGatewayRef = llmGateway;
 
   // IMPORTANT: GitHub webhook MUST receive exact raw bytes BEFORE express.json() alters req.body
   app.post(
@@ -242,6 +251,7 @@ export function createApp(options?: {
 
   // ---- Health & Observability ----
   app.get('/api/health', (_req: Request, res: Response) => {
+    const chain = resolveAllLlmProviders();
     const llm = detectLlmConfig();
     res.json({
       ok: true,
@@ -249,8 +259,11 @@ export function createApp(options?: {
       indexBackend: process.env.DATABASE_URL ? 'pgvector+sqlite' : 'sqlite-hybrid-bm25-vec',
       dockerSandboxEnabled: process.env.ENABLE_DOCKER_SANDBOX === 'true',
       llmProvider: llm.provider,
+      failoverProvider: chain[1]?.provider ?? null,
+      providerChain: chain.map((p) => p.provider),
       fastModel: llm.fastModel,
       reasoningModel: llm.reasoningModel,
+      judgeModel: chain[1]?.judgeModel ?? llm.judgeModel ?? null,
       githubAppConfigured: isGithubAppReady(githubConfig),
       timestamp: new Date().toISOString(),
     });
@@ -402,7 +415,23 @@ export function createApp(options?: {
         await assertSafePublicUrl(body.stagingUrl, { allowLoopbackForTest: options?.allowLoopbackForTest });
       }
 
-      // Compute deterministic scan_cache key for $0 AI cost cache hits on JSON targets
+      const account = ledger.ensureUserAccount(userId);
+      const priorityLane: PriorityLane =
+        body.lane ??
+        (account.planTier === 'free' ? 'free_preview' : 'paid_audit');
+      const unlockLayer2 =
+        priorityLane === 'paid_audit' ||
+        priorityLane === 'paid_rescan' ||
+        account.planTier === 'paid' ||
+        account.planTier === 'pro';
+      const effectivePlanTier: 'free' | 'paid' | 'pro' =
+        body.planTier === 'free'
+          ? 'free'
+          : unlockLayer2
+            ? (account.planTier === 'pro' || body.planTier === 'pro' ? 'pro' : 'paid')
+            : 'free';
+
+      // Compute deterministic scan_cache key for $0 AI cost cache hits on JSON targets (scoped by planTier & targetTool!)
       const cacheKey =
         !zipFile && rawFiles.length === 0
           ? ledger.computeScanCacheKey({
@@ -412,6 +441,8 @@ export function createApp(options?: {
               baseSha: body.baseSha || null,
               url: body.url || null,
               depth: body.depth,
+              planTier: effectivePlanTier,
+              targetTool: body.targetTool,
             })
           : null;
 
@@ -445,10 +476,6 @@ export function createApp(options?: {
       }
 
       const auditId = `audit-${crypto.randomUUID().slice(0, 12)}`;
-      const account = ledger.ensureUserAccount(userId);
-      const priorityLane: PriorityLane =
-        body.lane ??
-        (account.planTier === 'free' ? 'free_preview' : 'paid_audit');
 
       // Reserve credit inside atomic transaction (`BEGIN IMMEDIATE` ~ `FOR UPDATE`)
       const requiredCredits = priorityLane === 'free_preview' ? 0 : 1;
@@ -556,6 +583,9 @@ export function createApp(options?: {
         uploadedDir,
         depth: body.depth,
         mode,
+        planTier: effectivePlanTier,
+        targetTool: body.targetTool,
+        unlockLayer2: effectivePlanTier !== 'free',
         maxFiles: body.maxFiles,
         sourceLabel,
         allowLoopbackForTest: options?.allowLoopbackForTest,
@@ -883,10 +913,28 @@ export function createApp(options?: {
         sourceLabel,
       });
 
+      const requestedPlan: 'free' | 'paid' | 'pro' =
+        req.body?.planTier === 'free'
+          ? 'free'
+          : req.body?.planTier === 'pro'
+            ? 'pro'
+            : resolveAllLlmProviders().length > 0
+              ? 'paid'
+              : 'free';
+      const targetTool: 'cursor' | 'lovable' | 'bolt' | 'replit' =
+        req.body?.targetTool === 'lovable' ||
+        req.body?.targetTool === 'bolt' ||
+        req.body?.targetTool === 'replit'
+          ? req.body.targetTool
+          : 'cursor';
+
       const jobReq: AuditStartRequest = {
         uploadedDir: sandboxDir,
         depth,
         mode: 'full',
+        planTier: requestedPlan,
+        targetTool,
+        unlockLayer2: requestedPlan !== 'free',
         sourceLabel,
       };
 
@@ -958,6 +1006,7 @@ const isMain =
   path.resolve(process.argv[1]).toLowerCase().endsWith(path.join('server', 'index.ts').toLowerCase());
 
 if (isMain) {
+  loadDotEnv();
   const port = Number(process.env.PORT || 4174);
   const instance = createApp();
   const server = instance.app.listen(port, '127.0.0.1', () => {
