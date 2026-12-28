@@ -1,0 +1,1214 @@
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { FolderUp } from 'lucide-react';
+import {
+  askGroundedChat,
+  checkEngineHealth,
+  dismissFindingApi,
+  fetchPersistedAudits,
+  mapReportToScanSummary,
+  startServerAuditJson,
+  startServerAuditUpload,
+  startServerRescan,
+  startWorkspaceSelfAudit,
+  streamAuditEvents,
+  type AuditStreamEvent,
+} from './lib/apiClient';
+import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
+import { fetchPublicGitHubFiles, parseGitHubUrl } from './lib/github';
+import {
+  MAX_FILE_BYTES,
+  MAX_SCAN_FILES,
+  scanFiles,
+  scanWebUrl,
+  shouldScanFile,
+} from './lib/scanner';
+import type {
+  ChatMessage,
+  ScanDepth,
+  ScanSession,
+  ScannableFile,
+  SecurityFinding,
+  WorkspaceMode,
+} from './types/audit';
+import {
+  ChatThread,
+  type ActiveStatus,
+  type UploadProgress,
+} from './components/ChatThread';
+import { Composer, type AttachedPreview } from './components/Composer';
+import { EmptyState } from './components/EmptyState';
+import { RankedReportView } from './components/RankedReportView';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { WorkspaceModals, type ModalKind, type RepoSubmitPayload, type UrlSubmitPayload } from './components/WorkspaceModals';
+
+const STORAGE_KEY = 'secondread_sessions_v2';
+
+function loadSessions(): ScanSession[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ScanSession[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function wait(ms: number) {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+async function readDroppedEntries(
+  items: DataTransferItemList,
+): Promise<{ files: ScannableFile[]; rootLabel: string; kind: 'folder' | 'files' }> {
+  const collected: ScannableFile[] = [];
+  let rootLabel = 'Dropped files';
+  let sawDir = false;
+
+  async function walkEntry(entry: FileSystemEntry, prefix = ''): Promise<void> {
+    if (collected.length >= MAX_SCAN_FILES) return;
+    if (entry.isFile) {
+      const fileEntry = entry as FileSystemFileEntry;
+      const fullPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (!shouldScanFile(fullPath)) return;
+      const file = await new Promise<File | null>((resolve) => {
+        fileEntry.file(resolve, () => resolve(null));
+      });
+      if (!file || file.size > MAX_FILE_BYTES) return;
+      const content = await file.text();
+      collected.push({ path: fullPath, content });
+    } else if (entry.isDirectory) {
+      sawDir = true;
+      const dirEntry = entry as FileSystemDirectoryEntry;
+      if (!prefix) rootLabel = entry.name;
+      if (/^(node_modules|\.git|dist|build|\.next|coverage|vendor)$/.test(entry.name)) {
+        return;
+      }
+      const reader = dirEntry.createReader();
+      let batch: FileSystemEntry[] = [];
+      do {
+        batch = await new Promise<FileSystemEntry[]>((resolve) => {
+          reader.readEntries(resolve, () => resolve([]));
+        });
+        for (const child of batch) {
+          await walkEntry(child, prefix ? `${prefix}/${entry.name}` : entry.name);
+        }
+      } while (batch.length > 0 && collected.length < MAX_SCAN_FILES);
+    }
+  }
+
+  const entries: FileSystemEntry[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const entry = item.webkitGetAsEntry?.();
+    if (entry) entries.push(entry);
+  }
+
+  for (const entry of entries) {
+    await walkEntry(entry, '');
+  }
+
+  if (!sawDir && collected.length === 1) {
+    rootLabel = collected[0].path;
+  } else if (!sawDir && collected.length > 1) {
+    rootLabel = `${collected.length} files`;
+  }
+
+  return { files: collected, rootLabel, kind: sawDir ? 'folder' : 'files' };
+}
+
+export function App() {
+  const [sessions, setSessions] = useState<ScanSession[]>(loadSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [mode, setMode] = useState<WorkspaceMode>('chat');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 820,
+  );
+  const [depth, setDepth] = useState<ScanDepth>('deep');
+  const [inputValue, setInputValue] = useState('');
+  const [status, setStatus] = useState<ActiveStatus | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const [engineOnline, setEngineOnline] = useState(false);
+  const [rescanning, setRescanning] = useState(false);
+  const [activeModal, setActiveModal] = useState<ModalKind>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    void checkEngineHealth().then(async (h) => {
+      const online = Boolean(h?.ok);
+      setEngineOnline(online);
+      if (online) {
+        const persisted = await fetchPersistedAudits();
+        if (persisted.length > 0) {
+          setSessions((prev) => {
+            const byAuditId = new Set(prev.map((p) => p.auditId || p.scan?.auditId));
+            const hydrated: ScanSession[] = persisted
+              .filter((rep) => !byAuditId.has(rep.id))
+              .slice(0, 15)
+              .map((rep) => {
+                const summary = mapReportToScanSummary(rep);
+                return {
+                  id: `session-${rep.id}`,
+                  auditId: rep.id,
+                  title: rep.sourceLabel,
+                  sourceKind: summary.sourceKind,
+                  sourceLabel: rep.sourceLabel,
+                  updatedAt: rep.updatedAt,
+                  scan: summary,
+                  messages: [buildScanAssistantMessage(summary)],
+                };
+              });
+            return [...prev, ...hydrated].slice(0, 20);
+          });
+        }
+      }
+    });
+  }, []);
+
+  const [pendingFiles, setPendingFiles] = useState<ScannableFile[]>([]);
+  const [attachedPreview, setAttachedPreview] = useState<AttachedPreview | null>(
+    null,
+  );
+
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounter = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 20)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [sessions]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 820px)');
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarCollapsed(true);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const activeSession =
+    sessions.find((s) => s.id === activeSessionId) ?? null;
+
+  function upsertSession(next: ScanSession) {
+    setSessions((prev) => [next, ...prev.filter((s) => s.id !== next.id)]);
+    setActiveSessionId(next.id);
+    setMode('chat');
+  }
+
+  function appendMessages(
+    sessionId: string,
+    additions: ChatMessage[],
+    updatedScan?: ScanSession['scan'],
+  ) {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              updatedAt: new Date().toISOString(),
+              scan: updatedScan !== undefined ? updatedScan : s.scan,
+              messages: [...s.messages, ...additions],
+            }
+          : s,
+      ),
+    );
+  }
+
+  function handleNewScan() {
+    setActiveSessionId(null);
+    setInputValue('');
+    setPendingFiles([]);
+    setAttachedPreview(null);
+    setMode('chat');
+    if (window.innerWidth < 820) setSidebarCollapsed(true);
+  }
+
+  async function handleAuditWorkspace() {
+    if (window.innerWidth < 820) setSidebarCollapsed(true);
+    const startedAt = Date.now();
+    const now = new Date(startedAt).toISOString();
+    const sessionId = `session-ws-${startedAt}`;
+    const userMsg: ChatMessage = {
+      id: `m-ws-u-${startedAt}`,
+      role: 'user',
+      createdAt: now,
+      content: 'Run a live database-backed audit on this project workspace (AST dependency graph, Blast Radius, AI Slop, Mermaid architecture & fix prompts).',
+      attachment: {
+        kind: 'workspace',
+        label: 'Live Workspace',
+        detail: 'src/ + server/ + supabase/',
+      },
+    };
+
+    upsertSession({
+      id: sessionId,
+      title: 'Live Workspace Audit',
+      sourceKind: 'workspace',
+      sourceLabel: 'Live Workspace',
+      updatedAt: now,
+      scan: null,
+      messages: [userMsg],
+    });
+
+    try {
+      setStatus({ variant: 'reading', label: 'Starting live workspace audit...', startedAt });
+      const { eventsUrl } = await startWorkspaceSelfAudit(depth);
+      const report = await streamAuditEvents(eventsUrl, (ev) =>
+        applyStreamEvent(ev, startedAt, 'Auditing live workspace'),
+      );
+      setEngineOnline(true);
+      const summary = mapReportToScanSummary(report, 'workspace');
+      const aiMsg = buildScanAssistantMessage(summary);
+      appendMessages(sessionId, [aiMsg], summary);
+    } catch (err) {
+      appendMessages(sessionId, [
+        {
+          id: `m-ws-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content: `Live workspace audit failed: ${err instanceof Error ? err.message : 'Ensure backend engine is running.'}`,
+        },
+      ]);
+    } finally {
+      setUploadProgress(null);
+      setStatus(null);
+    }
+  }
+
+  async function handleDismissFinding(
+    auditId: string | undefined,
+    finding: SecurityFinding,
+    reason: string,
+  ) {
+    if (!activeSession || !auditId) return;
+    try {
+      const { report } = await dismissFindingApi({
+        auditId,
+        findingId: finding.id,
+        reason,
+      });
+      const updatedSummary = mapReportToScanSummary(report, activeSession.sourceKind);
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSession.id) return s;
+          return {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            scan: updatedSummary,
+            messages: s.messages.map((m) =>
+              m.scan?.auditId === auditId ? { ...m, scan: updatedSummary } : m,
+            ),
+          };
+        }),
+      );
+    } catch (err) {
+      appendMessages(activeSession.id, [
+        {
+          id: `m-dsm-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content: `Couldn't save Team Memory rule: ${err instanceof Error ? err.message : 'error'}`,
+        },
+      ]);
+    }
+  }
+
+  async function runFilesScan(
+    files: ScannableFile[],
+    label: string,
+    kind: 'folder' | 'files' | 'snippet',
+    userPromptText?: string,
+    existingSessionId?: string,
+  ) {
+    const startedAt = Date.now();
+    const sessionId = existingSessionId ?? `session-${startedAt}`;
+    if (!existingSessionId) {
+      const userMsg: ChatMessage = {
+        id: `m-u-${startedAt}`,
+        role: 'user',
+        createdAt: new Date(startedAt).toISOString(),
+        content:
+          userPromptText?.trim() ||
+          `Scan ${label} and rank every security issue with copy-ready fix prompts.`,
+        attachment: {
+          kind,
+          label,
+          detail: `${files.length} file${files.length === 1 ? '' : 's'}`,
+        },
+      };
+
+      upsertSession({
+        id: sessionId,
+        title: label,
+        sourceKind: kind,
+        sourceLabel: label,
+        updatedAt: new Date(startedAt).toISOString(),
+        scan: null,
+        messages: [userMsg],
+      });
+    }
+
+    setStatus({
+      variant: 'reading',
+      label: `Reading ${files.length} file${files.length === 1 ? '' : 's'}...`,
+      startedAt,
+    });
+    const sampleStepCount = Math.min(5, files.length);
+    for (let i = 0; i < sampleStepCount; i++) {
+      const idx = Math.min(
+        files.length - 1,
+        Math.floor(((i + 1) / sampleStepCount) * (files.length - 1)),
+      );
+      const processed = Math.max(1, Math.round(((i + 1) / sampleStepCount) * files.length));
+      setUploadProgress({
+        title: `Reading ${label}`,
+        currentFile: files[idx]?.path ?? label,
+        processedFiles: processed,
+        totalFiles: files.length,
+        percent: Math.round(((i + 1) / sampleStepCount) * 44),
+        phase: 'reading',
+      });
+      await wait(115);
+    }
+
+    setStatus({ variant: 'analysing', label: 'Checking security rules...', startedAt });
+    setUploadProgress({
+      title: `Analysing ${label}`,
+      currentFile: 'Scanning patterns across all files',
+      processedFiles: files.length,
+      totalFiles: files.length,
+      percent: 72,
+      phase: 'analysing',
+    });
+    const summary = scanFiles(files, kind, label, depth);
+    await wait(340);
+
+    setStatus({ variant: 'ranking', label: 'Ranking issues & drafting prompts...', startedAt });
+    setUploadProgress({
+      title: `Ranking ${label}`,
+      currentFile: `${summary.findings.length} finding${summary.findings.length === 1 ? '' : 's'} prepared`,
+      processedFiles: files.length,
+      totalFiles: files.length,
+      percent: 94,
+      phase: 'ranking',
+    });
+    await wait(280);
+
+    setUploadProgress({
+      title: 'Scan complete',
+      currentFile: `${summary.findings.length} finding${summary.findings.length === 1 ? '' : 's'} ready`,
+      processedFiles: files.length,
+      totalFiles: files.length,
+      percent: 100,
+      phase: 'done',
+    });
+    setStatus({ variant: 'ranking', label: 'Ready', startedAt });
+    await wait(200);
+
+    const aiMsg = buildScanAssistantMessage(summary);
+    appendMessages(sessionId, [aiMsg], summary);
+    setUploadProgress(null);
+    setStatus(null);
+  }
+
+  function applyStreamEvent(ev: AuditStreamEvent, startedAt: number, fallbackTitle: string) {
+    if (ev.type === 'complete' || ev.type === 'error') return;
+    const phase: UploadProgress['phase'] =
+      ev.stage === 'stage4'
+        ? 'ranking'
+        : ev.stage === 'stage2' || ev.stage === 'stage3'
+          ? 'analysing'
+          : 'reading';
+    setStatus({
+      variant: phase === 'ranking' ? 'ranking' : phase === 'analysing' ? 'analysing' : 'reading',
+      label: ev.label || 'Running audit...',
+      startedAt,
+    });
+    setUploadProgress({
+      title: fallbackTitle,
+      currentFile: ev.currentFile || ev.label || 'Working...',
+      processedFiles: ev.filesScanned ?? 0,
+      totalFiles: Math.max(ev.totalFiles ?? 0, ev.filesScanned ?? 1),
+      percent: ev.percent ?? 10,
+      cacheHitRatio: ev.cacheHitRatio,
+      phase,
+    });
+  }
+
+  async function runRescan(auditId: string) {
+    if (!activeSession || rescanning) return;
+    setRescanning(true);
+    const startedAt = Date.now();
+    try {
+      const { eventsUrl } = await startServerRescan(auditId, depth);
+      const report = await streamAuditEvents(eventsUrl, (ev) =>
+        applyStreamEvent(ev, startedAt, `Rescanning ${activeSession.title}`),
+      );
+      const summary = mapReportToScanSummary(report, activeSession.sourceKind);
+      const fixed = report.verificationSummary?.verifiedFixedCount ?? 0;
+      const persistent = report.verificationSummary?.persistentCount ?? 0;
+      const added = report.verificationSummary?.newCount ?? 0;
+      const aiMsg: ChatMessage = {
+        id: `m-rescan-${Date.now()}`,
+        role: 'assistant',
+        createdAt: new Date().toISOString(),
+        content: `Incremental re-scan complete (**${Math.round(report.cacheHitRatio * 100)}% cache hit**). Verification delta: **${fixed} fixed**, **${persistent} persistent**, **${added} new**.`,
+        scan: summary,
+      };
+      appendMessages(activeSession.id, [aiMsg], summary);
+    } catch (err) {
+      appendMessages(activeSession.id, [
+        {
+          id: `m-rescan-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content: `Re-scan failed: ${err instanceof Error ? err.message : 'Server error.'}`,
+        },
+      ]);
+    } finally {
+      setUploadProgress(null);
+      setStatus(null);
+      setRescanning(false);
+    }
+  }
+
+  async function runGitHubScan(payload: RepoSubmitPayload | string) {
+    const repoUrl = typeof payload === 'string' ? payload : payload.repoUrl;
+    const gitRef = typeof payload === 'string' ? undefined : payload.gitRef;
+    const baseSha = typeof payload === 'string' ? undefined : payload.baseSha;
+    const stagingUrl = typeof payload === 'string' ? undefined : payload.stagingUrl;
+
+    const parsed = parseGitHubUrl(repoUrl);
+    if (!parsed) return;
+
+    const label = `${parsed.owner}/${parsed.repo}`;
+    const sessionId = `session-${Date.now()}`;
+    const userMsg: ChatMessage = {
+      id: `m-u-${Date.now()}`,
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      content: `Scan repository ${repoUrl}${baseSha ? ` (diff from ${baseSha})` : ''}${stagingUrl ? ` + staging ${stagingUrl}` : ''}.`,
+      attachment: { kind: 'github', label },
+    };
+
+    upsertSession({
+      id: sessionId,
+      title: label,
+      sourceKind: 'github',
+      sourceLabel: label,
+      updatedAt: new Date().toISOString(),
+      scan: null,
+      messages: [userMsg],
+    });
+
+    const startedAt = Date.now();
+    try {
+      const health = engineOnline ? { ok: true } : await checkEngineHealth();
+      if (health?.ok) {
+        setEngineOnline(true);
+        const { eventsUrl } = await startServerAuditJson({
+          repoUrl,
+          gitRef,
+          baseSha,
+          stagingUrl,
+          depth,
+          mode: baseSha ? 'diff' : 'full',
+          sourceLabel: label,
+        });
+        const report = await streamAuditEvents(eventsUrl, (ev) =>
+          applyStreamEvent(ev, startedAt, `Auditing ${label}`),
+        );
+        const summary = mapReportToScanSummary(report, 'github');
+        const aiMsg = buildScanAssistantMessage(summary);
+        appendMessages(sessionId, [aiMsg], summary);
+        return;
+      }
+
+      setStatus({ variant: 'reading', label: `Fetching ${label}...`, startedAt });
+      setUploadProgress({
+        title: `Fetching ${label}`,
+        currentFile: 'Connecting to GitHub API...',
+        processedFiles: 0,
+        totalFiles: 1,
+        percent: 22,
+        phase: 'reading',
+      });
+      const result = await fetchPublicGitHubFiles(parsed, (msg) =>
+        setStatus({
+          variant: msg.includes('Scanning') ? 'analysing' : 'reading',
+          label: msg,
+          startedAt,
+        }),
+      );
+      setStatus({ variant: 'analysing', label: 'Checking security rules...', startedAt });
+      setUploadProgress({
+        title: `Analysing ${result.label}`,
+        currentFile: result.files[result.files.length - 1]?.path ?? result.label,
+        processedFiles: result.files.length,
+        totalFiles: result.files.length,
+        percent: 78,
+        phase: 'analysing',
+      });
+      const summary = scanFiles(result.files, 'github', result.label, depth);
+      await wait(260);
+      setStatus({ variant: 'ranking', label: 'Ranking issues & drafting prompts...', startedAt });
+      setUploadProgress({
+        title: 'Scan complete',
+        currentFile: `${summary.findings.length} finding${summary.findings.length === 1 ? '' : 's'} ready`,
+        processedFiles: result.files.length,
+        totalFiles: result.files.length,
+        percent: 100,
+        phase: 'done',
+      });
+      await wait(200);
+      const aiMsg = buildScanAssistantMessage(summary);
+      appendMessages(sessionId, [aiMsg], summary);
+    } catch (err) {
+      setUploadProgress(null);
+      const message =
+        err instanceof Error ? err.message : 'Unable to fetch repository.';
+      appendMessages(sessionId, [
+        {
+          id: `m-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content: `Couldn't scan **${label}**: ${message}`,
+        },
+      ]);
+    } finally {
+      setUploadProgress(null);
+      setStatus(null);
+    }
+  }
+
+  async function runUrlScan(rawUrlOrPayload: string | UrlSubmitPayload, legacyOptionalCode = '') {
+    const rawUrl = typeof rawUrlOrPayload === 'string' ? rawUrlOrPayload : rawUrlOrPayload.webUrl;
+    const optionalCode = typeof rawUrlOrPayload === 'string' ? legacyOptionalCode : rawUrlOrPayload.optionalCode;
+    const ownershipToken = typeof rawUrlOrPayload === 'string' ? undefined : rawUrlOrPayload.ownershipToken;
+
+    const sessionId = `session-${Date.now()}`;
+    const userMsg: ChatMessage = {
+      id: `m-u-${Date.now()}`,
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      content: optionalCode
+        ? `Check ${rawUrl} and scan the pasted code snippet.`
+        : `Run live security posture probe on ${rawUrl}.`,
+      attachment: {
+        kind: 'url',
+        label: rawUrl,
+        detail: optionalCode ? 'with pasted code' : undefined,
+      },
+    };
+
+    upsertSession({
+      id: sessionId,
+      title: rawUrl.replace(/^https?:\/\//i, '').slice(0, 32),
+      sourceKind: 'url',
+      sourceLabel: rawUrl,
+      updatedAt: new Date().toISOString(),
+      scan: null,
+      messages: [userMsg],
+    });
+
+    const startedAt = Date.now();
+    setStatus({ variant: 'analysing', label: `Probing ${rawUrl}...`, startedAt });
+
+    try {
+      const health = engineOnline ? { ok: true } : await checkEngineHealth();
+      if (health?.ok && !optionalCode) {
+        setEngineOnline(true);
+        const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+        const { eventsUrl } = await startServerAuditJson({
+          url: normalizedUrl,
+          ownershipToken,
+          depth,
+          mode: 'url',
+          sourceLabel: normalizedUrl,
+        });
+        const report = await streamAuditEvents(eventsUrl, (ev) =>
+          applyStreamEvent(ev, startedAt, `Probing ${normalizedUrl}`),
+        );
+        const summary = mapReportToScanSummary(report, 'url');
+        const aiMsg = buildScanAssistantMessage(summary);
+        appendMessages(sessionId, [aiMsg], summary);
+        return;
+      }
+
+      const summary = optionalCode
+        ? scanFiles(
+            [{ path: 'pasted-source.tsx', content: optionalCode }],
+            'url',
+            rawUrl,
+            depth,
+            [
+              'Scanned the code you pasted alongside the target URL. Upload your full folder for complete SQL/API coverage.',
+            ],
+          )
+        : scanWebUrl(rawUrl);
+
+      setStatus({ variant: 'ranking', label: 'Ranking issues & drafting prompts...', startedAt });
+      await wait(240);
+      const aiMsg = buildScanAssistantMessage(summary);
+      appendMessages(sessionId, [aiMsg], summary);
+    } catch (err) {
+      appendMessages(sessionId, [
+        {
+          id: `m-err-${Date.now()}`,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          content:
+            err instanceof Error ? err.message : 'Please enter a valid URL.',
+        },
+      ]);
+    } finally {
+      setUploadProgress(null);
+      setStatus(null);
+    }
+  }
+
+  async function handleFileInputChange(
+    fileList: FileList | null,
+    kind: 'folder' | 'files',
+  ) {
+    if (!fileList || fileList.length === 0) return;
+
+    // Handle .zip archive upload directly via isolated backend sandbox
+    if (fileList.length === 1 && fileList[0].name.toLowerCase().endsWith('.zip')) {
+      const zipFile = fileList[0];
+      const sessionId = `session-${Date.now()}`;
+      upsertSession({
+        id: sessionId,
+        title: zipFile.name,
+        sourceKind: 'archive',
+        sourceLabel: zipFile.name,
+        updatedAt: new Date().toISOString(),
+        scan: null,
+        messages: [
+          {
+            id: `m-u-${Date.now()}`,
+            role: 'user',
+            createdAt: new Date().toISOString(),
+            content: `Extract and audit archive ${zipFile.name} with sandboxed static, AST, and synthesis stages.`,
+            attachment: { kind: 'archive', label: zipFile.name },
+          },
+        ],
+      });
+      const startedAt = Date.now();
+      try {
+        const { eventsUrl } = await startServerAuditUpload({
+          zipFile,
+          depth,
+          sourceLabel: zipFile.name,
+        });
+        const report = await streamAuditEvents(eventsUrl, (ev) =>
+          applyStreamEvent(ev, startedAt, `Auditing ${zipFile.name}`),
+        );
+        const summary = mapReportToScanSummary(report, 'archive');
+        appendMessages(sessionId, [buildScanAssistantMessage(summary)], summary);
+      } catch (err) {
+        appendMessages(sessionId, [
+          {
+            id: `m-err-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: `Archive audit failed: ${err instanceof Error ? err.message : 'Ensure the auditing engine server is running.'}`,
+          },
+        ]);
+      } finally {
+        setUploadProgress(null);
+        setStatus(null);
+      }
+      return;
+    }
+
+    // If live engine is online and user selected a folder/files without extra chat text, stream through backend queue
+    const health = engineOnline ? { ok: true } : await checkEngineHealth();
+    if (health?.ok && inputValue.trim() === '' && fileList.length <= 1500) {
+      setEngineOnline(true);
+      const rawArray = Array.from(fileList);
+      const relPaths = rawArray.map(
+        (f) => (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
+      );
+      const rootLabel =
+        kind === 'folder' && relPaths[0]?.includes('/')
+          ? relPaths[0].split('/')[0]
+          : rawArray.length === 1
+            ? rawArray[0].name
+            : `${rawArray.length} files`;
+      const sessionId = `session-${Date.now()}`;
+      upsertSession({
+        id: sessionId,
+        title: rootLabel,
+        sourceKind: kind,
+        sourceLabel: rootLabel,
+        updatedAt: new Date().toISOString(),
+        scan: null,
+        messages: [
+          {
+            id: `m-u-${Date.now()}`,
+            role: 'user',
+            createdAt: new Date().toISOString(),
+            content: `Run full multi-stage security audit on ${rootLabel}.`,
+            attachment: { kind, label: rootLabel, detail: `${rawArray.length} files` },
+          },
+        ],
+      });
+      const startedAt = Date.now();
+      try {
+        const { eventsUrl } = await startServerAuditUpload({
+          files: rawArray,
+          relativePaths: relPaths,
+          depth,
+          sourceLabel: rootLabel,
+        });
+        const report = await streamAuditEvents(eventsUrl, (ev) =>
+          applyStreamEvent(ev, startedAt, `Auditing ${rootLabel}`),
+        );
+        const summary = mapReportToScanSummary(report, kind);
+        appendMessages(sessionId, [buildScanAssistantMessage(summary)], summary);
+        return;
+      } catch (err) {
+        appendMessages(sessionId, [
+          {
+            id: `m-err-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: `Server scan failed (${err instanceof Error ? err.message : 'error'}) — try again or switch to browser fallback.`,
+          },
+        ]);
+        setUploadProgress(null);
+        setStatus(null);
+        return;
+      }
+    }
+
+    const files: ScannableFile[] = [];
+    const totalCandidates = Math.min(fileList.length, MAX_SCAN_FILES);
+    let rootLabel = kind === 'folder' ? 'Uploaded folder' : `${fileList.length} files`;
+
+    const firstFile = fileList[0];
+    const firstRel =
+      (firstFile as File & { webkitRelativePath?: string }).webkitRelativePath ||
+      firstFile.name;
+    if (kind === 'folder' && firstRel.includes('/')) {
+      rootLabel = firstRel.split('/')[0];
+    } else if (kind === 'files' && fileList.length === 1) {
+      rootLabel = firstRel;
+    }
+
+    const startedAt = Date.now();
+    setStatus({ variant: 'reading', label: `Uploading ${rootLabel}...`, startedAt });
+    setUploadProgress({
+      title: `Uploading ${rootLabel}`,
+      currentFile: firstRel,
+      processedFiles: 0,
+      totalFiles: totalCandidates,
+      percent: 6,
+      phase: 'reading',
+    });
+
+    for (let i = 0; i < fileList.length && files.length < MAX_SCAN_FILES; i++) {
+      const file = fileList[i];
+      const relPath =
+        (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+        file.name;
+      if (!shouldScanFile(relPath) || file.size > MAX_FILE_BYTES) continue;
+      const content = await file.text();
+      files.push({ path: relPath, content });
+      if (files.length === 1 || files.length % 4 === 0 || i === fileList.length - 1) {
+        setUploadProgress({
+          title: `Uploading ${rootLabel}`,
+          currentFile: relPath,
+          processedFiles: files.length,
+          totalFiles: totalCandidates,
+          percent: Math.min(48, Math.round((files.length / Math.max(1, totalCandidates)) * 48)),
+          phase: 'reading',
+        });
+        await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+      }
+    }
+
+    if (kind === 'files' && files.length === 1) {
+      rootLabel = files[0].path;
+    }
+
+    if (files.length === 0) {
+      setUploadProgress(null);
+      setStatus(null);
+      setPendingFiles([]);
+      setAttachedPreview(null);
+      const sessionId = `session-${Date.now()}`;
+      upsertSession({
+        id: sessionId,
+        title: rootLabel,
+        sourceKind: kind,
+        sourceLabel: rootLabel,
+        updatedAt: new Date().toISOString(),
+        scan: null,
+        messages: [
+          {
+            id: `m-ai-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content:
+              'I didn’t find scannable source files (`.ts`, `.tsx`, `.js`, `.sql`, `.py`, `.env`, etc.) inside that selection. Try uploading your project root or `src/` + `supabase/` folders.',
+          },
+        ],
+      });
+      return;
+    }
+
+    if (inputValue.trim() === '') {
+      setPendingFiles([]);
+      setAttachedPreview(null);
+      await runFilesScan(files, rootLabel, kind);
+    } else {
+      setUploadProgress(null);
+      setStatus(null);
+      setPendingFiles(files);
+      setAttachedPreview({
+        kind,
+        label: rootLabel,
+        count: files.length,
+      });
+    }
+  }
+
+  async function handleSubmit() {
+    const trimmed = inputValue.trim();
+
+    if (pendingFiles.length > 0 && attachedPreview) {
+      const files = pendingFiles;
+      const preview = attachedPreview;
+      setInputValue('');
+      setPendingFiles([]);
+      setAttachedPreview(null);
+      await runFilesScan(files, preview.label, preview.kind, trimmed);
+      return;
+    }
+
+    if (!trimmed) return;
+    setInputValue('');
+
+    if (parseGitHubUrl(trimmed) && !/\s/.test(trimmed)) {
+      await runGitHubScan(trimmed);
+      return;
+    }
+
+    if (/^https?:\/\/[^\s]+$/i.test(trimmed)) {
+      await runUrlScan(trimmed, '');
+      return;
+    }
+
+    const looksLikeCode =
+      /(CREATE POLICY|SELECT\s+\*|sk_live_|sk-|AIza|SUPABASE_|stripe\.webhooks|dangerouslySetInnerHTML|signInWithPassword|import\s+|export\s+|function\s+)/i.test(
+        trimmed,
+      ) && (trimmed.includes('\n') || !activeSession);
+
+    if (looksLikeCode && (!activeSession || !activeSession.scan || trimmed.includes('\n'))) {
+      await runFilesScan(
+        [{ path: 'pasted-snippet.tsx', content: trimmed }],
+        'Pasted code snippet',
+        'snippet',
+        'Analyze this pasted code snippet and rank every issue with fix prompts.',
+      );
+      return;
+    }
+
+    if (activeSession) {
+      await sendFollowUp(trimmed);
+      return;
+    }
+
+    const sessionId = `session-${Date.now()}`;
+    upsertSession({
+      id: sessionId,
+      title: trimmed.slice(0, 32),
+      sourceKind: 'snippet',
+      sourceLabel: 'Quick question',
+      updatedAt: new Date().toISOString(),
+      scan: null,
+      messages: [
+        {
+          id: `m-u-${Date.now()}`,
+          role: 'user',
+          createdAt: new Date().toISOString(),
+          content: trimmed,
+        },
+        buildFollowUpReply(trimmed, null),
+      ],
+    });
+  }
+
+  async function sendFollowUp(question: string) {
+    if (!activeSession || status !== null) return;
+    const userMsg: ChatMessage = {
+      id: `m-u-${Date.now()}`,
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      content: question,
+    };
+    appendMessages(activeSession.id, [userMsg]);
+    setStatus({ variant: 'thinking', label: 'Thinking...', startedAt: Date.now() });
+
+    const auditId = activeSession.scan?.auditId;
+    if (auditId && engineOnline) {
+      try {
+        const grounded = await askGroundedChat(auditId, question);
+        appendMessages(activeSession.id, [
+          {
+            id: `m-ai-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: grounded.answer,
+            citations: grounded.citations,
+          },
+        ]);
+        setStatus(null);
+        return;
+      } catch {
+        // Fallback to local assistant reply
+      }
+    }
+
+    await wait(380);
+    const aiReply = buildFollowUpReply(question, activeSession.scan);
+    appendMessages(activeSession.id, [aiReply]);
+    setStatus(null);
+  }
+
+  async function handleAskAboutFinding(finding: SecurityFinding) {
+    setMode('chat');
+    await sendFollowUp(
+      `Explain #${finding.rank} (${finding.title}) in ${finding.file} in plain English and how to fix it safely.`,
+    );
+  }
+
+  function handleDragEnter(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current++;
+    if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+      setIsDragging(true);
+    }
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current--;
+    if (dragCounter.current <= 0) {
+      dragCounter.current = 0;
+      setIsDragging(false);
+    }
+  }
+
+  async function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current = 0;
+    setIsDragging(false);
+
+    if (!e.dataTransfer.items || e.dataTransfer.items.length === 0) return;
+    const dropped = await readDroppedEntries(e.dataTransfer.items);
+    if (dropped.files.length > 0) {
+      await runFilesScan(dropped.files, dropped.rootLabel, dropped.kind);
+    }
+  }
+
+  const pickFolder = () => {
+    if (folderInputRef.current) {
+      folderInputRef.current.value = '';
+      folderInputRef.current.click();
+    }
+  };
+
+  const pickFiles = () => {
+    if (filesInputRef.current) {
+      filesInputRef.current.value = '';
+      filesInputRef.current.click();
+    }
+  };
+
+  return (
+    <div
+      className="app-shell"
+      onDragEnter={handleDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        webkitdirectory=""
+        className="sr-only"
+        onChange={(e) => void handleFileInputChange(e.target.files, 'folder')}
+      />
+      <input
+        ref={filesInputRef}
+        type="file"
+        multiple
+        className="sr-only"
+        onChange={(e) => void handleFileInputChange(e.target.files, 'files')}
+      />
+
+      <Sidebar
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        collapsed={sidebarCollapsed}
+        onCollapse={() => setSidebarCollapsed(true)}
+        onNewScan={handleNewScan}
+        onSelectSession={(id) => {
+          setActiveSessionId(id);
+          if (window.innerWidth < 820) setSidebarCollapsed(true);
+        }}
+        onDeleteSession={(id) => {
+          setSessions((prev) => prev.filter((s) => s.id !== id));
+          if (activeSessionId === id) setActiveSessionId(null);
+        }}
+        onAuditWorkspace={() => void handleAuditWorkspace()}
+        onOpenRules={() => setActiveModal('rules')}
+        onOpenSettings={() => setActiveModal('settings')}
+      />
+
+      <main className="main-panel">
+        <TopBar
+          sidebarCollapsed={sidebarCollapsed}
+          onExpandSidebar={() => setSidebarCollapsed(false)}
+          mode={mode}
+          onChangeMode={setMode}
+          sessionTitle={activeSession?.title ?? null}
+          findingCount={activeSession?.scan?.findings.length ?? 0}
+          engineOnline={engineOnline}
+          onNewScan={handleNewScan}
+        />
+
+        {mode === 'report' ? (
+          <RankedReportView
+            scan={activeSession?.scan ?? null}
+            onStartScan={() => setMode('chat')}
+            onAuditWorkspace={() => void handleAuditWorkspace()}
+            onAskFinding={(finding) => void handleAskAboutFinding(finding)}
+            onDismissFinding={
+              activeSession?.scan?.auditId
+                ? (f, reason) => handleDismissFinding(activeSession.scan!.auditId, f, reason)
+                : undefined
+            }
+            onRescan={(id) => void runRescan(id)}
+            rescanning={rescanning}
+          />
+        ) : !activeSession ? (
+          <EmptyState
+            inputValue={inputValue}
+            onInputChange={setInputValue}
+            onSubmit={() => void handleSubmit()}
+            depth={depth}
+            onChangeDepth={setDepth}
+            attached={attachedPreview}
+            onClearAttached={() => {
+              setPendingFiles([]);
+              setAttachedPreview(null);
+            }}
+            onPickFolder={pickFolder}
+            onPickFiles={pickFiles}
+            onOpenRepoModal={() => setActiveModal('repo')}
+            onOpenUrlModal={() => setActiveModal('url')}
+            onAuditWorkspace={() => void handleAuditWorkspace()}
+            busy={status !== null || uploadProgress !== null}
+            uploadState={uploadProgress}
+          />
+        ) : (
+          <>
+            <ChatThread
+              messages={activeSession.messages}
+              status={status}
+              uploadProgress={uploadProgress}
+              onOpenReport={() => setMode('report')}
+              onAskFinding={(finding) => void handleAskAboutFinding(finding)}
+              onDismissFinding={handleDismissFinding}
+              onRescan={(id) => void runRescan(id)}
+              rescanning={rescanning}
+            />
+            <div className="chat-dock">
+              <div className="chat-dock__inner">
+                {activeSession.scan && status === null && (
+                  <div className="chat-quick-chips" role="group" aria-label="Suggested follow-up questions">
+                    {[
+                      'What should I fix first?',
+                      'Explain #1 in plain English',
+                      'Give me a combined fix prompt',
+                      'Is my fair fix cost estimate reasonable?',
+                    ].map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="chat-chip"
+                        onClick={() => void sendFollowUp(prompt)}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <Composer
+                  value={inputValue}
+                  onChange={setInputValue}
+                  onSubmit={() => void handleSubmit()}
+                  disabled={status !== null || uploadProgress !== null}
+                  busy={status !== null || uploadProgress !== null}
+                  uploadState={uploadProgress}
+                  placeholder="Ask about a finding (e.g. 'explain #1', 'fix all'), or drop another folder..."
+                  depth={depth}
+                  onChangeDepth={setDepth}
+                  attached={attachedPreview}
+                  onClearAttached={() => {
+                    setPendingFiles([]);
+                    setAttachedPreview(null);
+                  }}
+                  onPickFolder={pickFolder}
+                  onPickFiles={pickFiles}
+                  onOpenRepoModal={() => setActiveModal('repo')}
+                  onOpenUrlModal={() => setActiveModal('url')}
+                />
+                <p className="chat-dock__hint">
+                  Runs locally in your browser · Secrets redacted · Copy-ready fix prompts
+                </p>
+              </div>
+            </div>
+          </>
+        )}
+
+        {isDragging && (
+          <div className="drop-overlay" role="status">
+            <FolderUp size={36} strokeWidth={1.5} aria-hidden="true" />
+            <p style={{ fontSize: '18px', fontWeight: 500 }}>
+              Drop your code folder or files to scan
+            </p>
+            <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+              Analyzed locally — skips node_modules, .git, and binaries
+            </p>
+          </div>
+        )}
+      </main>
+
+      <WorkspaceModals
+        active={activeModal}
+        onClose={() => setActiveModal(null)}
+        onSubmitRepo={(payload) => void runGitHubScan(payload)}
+        onSubmitUrl={(payload) => void runUrlScan(payload)}
+        historyCount={sessions.length}
+        onClearHistory={() => {
+          setSessions([]);
+          setActiveSessionId(null);
+          localStorage.removeItem(STORAGE_KEY);
+        }}
+      />
+    </div>
+  );
+}

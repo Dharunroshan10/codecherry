@@ -1,0 +1,20 @@
+# Logs & deps
+node_modules
+dist
+dist-ssr
+*.local
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+
+# Audit engine local DB & temp uploads
+.secondread-data/

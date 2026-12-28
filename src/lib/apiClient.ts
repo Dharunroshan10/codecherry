@@ -1,0 +1,392 @@
+import type {
+  BlastRadiusSummary,
+  ChatCitation,
+  DismissedRuleRecord,
+  LlmTelemetry,
+  ScanDepth,
+  ScanSourceKind,
+  ScanSummary,
+  SecurityFinding,
+  SkippedBreakdown,
+  VerificationSummary,
+} from '../types/audit';
+
+export interface EngineHealth {
+  ok: boolean;
+  queueBackend: string;
+  indexBackend: string;
+  dockerSandboxEnabled: boolean;
+  llmProvider: string;
+  fastModel: string | null;
+  reasoningModel: string | null;
+}
+
+export interface ServerAuditReport {
+  id: string;
+  repoId: string;
+  commitSha: string;
+  baseSha?: string | null;
+  mode: 'diff' | 'full' | 'url' | 'archive';
+  depth: ScanDepth;
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+  sourceLabel: string;
+  repoUrl?: string | null;
+  targetUrl?: string | null;
+  filesScanned: number;
+  linesScanned: number;
+  cacheHits: number;
+  cacheMisses: number;
+  cacheHitRatio: number;
+  isPartial: boolean;
+  skippedBreakdown: SkippedBreakdown;
+  score: number;
+  mergeRiskScore?: number;
+  blastRadiusSummary?: BlastRadiusSummary | null;
+  architectureMermaid?: string;
+  repoRulesLoaded?: string[];
+  suppressedCount?: number;
+  unreachableFilteredCount?: number;
+  verdict: string;
+  totalFixUsd: number;
+  counts: Record<'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW', number>;
+  findings: SecurityFinding[];
+  notes: string[];
+  verificationSummary?: VerificationSummary | null;
+  llmTelemetry?: LlmTelemetry | null;
+  symbolsCount: number;
+  edgesCount: number;
+  chunksCount: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface AuditStreamEvent {
+  seq: number;
+  auditId: string;
+  type: 'queued' | 'stage' | 'progress' | 'finding' | 'complete' | 'error';
+  stage?: string;
+  label?: string;
+  percent?: number;
+  filesScanned?: number;
+  totalFiles?: number;
+  cacheHitRatio?: number;
+  currentFile?: string;
+  finding?: SecurityFinding;
+  report?: ServerAuditReport;
+  error?: string;
+  timestamp: string;
+}
+
+export function inferSourceKindFromReport(report: ServerAuditReport): ScanSourceKind {
+  if (report.mode === 'url') return 'url';
+  if (report.repoUrl) return 'github';
+  if (report.sourceLabel.includes('live workspace')) return 'workspace';
+  return 'archive';
+}
+
+export function mapReportToScanSummary(
+  report: ServerAuditReport,
+  sourceKind?: ScanSourceKind,
+): ScanSummary {
+  return {
+    id: report.id,
+    auditId: report.id,
+    repoId: report.repoId,
+    commitSha: report.commitSha,
+    mode: report.mode,
+    title: report.sourceLabel,
+    sourceKind: sourceKind ?? inferSourceKindFromReport(report),
+    sourceLabel: report.sourceLabel,
+    createdAt: report.createdAt,
+    filesScanned: report.filesScanned,
+    linesScanned: report.linesScanned,
+    cacheHitRatio: report.cacheHitRatio,
+    cacheHits: report.cacheHits,
+    cacheMisses: report.cacheMisses,
+    isPartial: report.isPartial,
+    skippedBreakdown: report.skippedBreakdown,
+    symbolsCount: report.symbolsCount,
+    edgesCount: report.edgesCount,
+    chunksCount: report.chunksCount,
+    verificationSummary: report.verificationSummary,
+    llmTelemetry: report.llmTelemetry,
+    score: report.score,
+    mergeRiskScore: report.mergeRiskScore ?? 0,
+    blastRadiusSummary: report.blastRadiusSummary ?? null,
+    architectureMermaid: report.architectureMermaid ?? '',
+    repoRulesLoaded: report.repoRulesLoaded ?? [],
+    suppressedCount: report.suppressedCount ?? 0,
+    unreachableFilteredCount: report.unreachableFilteredCount ?? 0,
+    verdict: report.verdict,
+    totalFixUsd: report.totalFixUsd,
+    counts: report.counts,
+    findings: report.findings,
+    notes: report.notes,
+  };
+}
+
+export async function checkEngineHealth(): Promise<EngineHealth | null> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2200);
+    try {
+      const res = await fetch('/api/health', { signal: controller.signal });
+      if (!res.ok) return null;
+      return (await res.json()) as EngineHealth;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPersistedAudits(): Promise<ServerAuditReport[]> {
+  try {
+    const res = await fetch('/api/audits');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { audits?: ServerAuditReport[] };
+    return (data.audits ?? []).filter(
+      (a) => a.status === 'completed' || a.status === 'partial',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function startWorkspaceSelfAudit(
+  depth: ScanDepth,
+): Promise<{ auditId: string; eventsUrl: string }> {
+  const res = await fetch('/api/audits/workspace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ depth }),
+  });
+  const data = (await res.json()) as {
+    auditId?: string;
+    audit_id?: string;
+    eventsUrl?: string;
+    stream_url?: string;
+    error?: string;
+  };
+  const resolvedId = data.audit_id || data.auditId;
+  if (!res.ok || !resolvedId) {
+    throw new Error(data.error || `Workspace audit failed (HTTP ${res.status}).`);
+  }
+  return {
+    auditId: resolvedId,
+    eventsUrl: data.stream_url || data.eventsUrl || `/api/audits/${resolvedId}/events`,
+  };
+}
+
+export async function dismissFindingApi(params: {
+  auditId: string;
+  findingId: string;
+  reason: string;
+}): Promise<{ dismissed: DismissedRuleRecord; report: ServerAuditReport }> {
+  const res = await fetch(
+    `/api/audits/${encodeURIComponent(params.auditId)}/findings/${encodeURIComponent(params.findingId)}/dismiss`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: params.reason }),
+    },
+  );
+  const data = (await res.json()) as {
+    ok?: boolean;
+    dismissed?: DismissedRuleRecord;
+    report?: ServerAuditReport;
+    error?: string;
+  };
+  if (!res.ok || !data.report || !data.dismissed) {
+    throw new Error(data.error || `Failed to dismiss finding (HTTP ${res.status}).`);
+  }
+  return { dismissed: data.dismissed, report: data.report };
+}
+
+export async function fetchDismissedRules(repoId?: string): Promise<DismissedRuleRecord[]> {
+  const qs = repoId ? `?repoId=${encodeURIComponent(repoId)}` : '';
+  const res = await fetch(`/api/dismissed-rules${qs}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { rules?: DismissedRuleRecord[] };
+  return data.rules ?? [];
+}
+
+export async function deleteDismissedRuleApi(ruleId: string): Promise<boolean> {
+  const res = await fetch(`/api/dismissed-rules/${encodeURIComponent(ruleId)}`, {
+    method: 'DELETE',
+  });
+  return res.ok;
+}
+
+export async function startServerAuditJson(body: {
+  repoUrl?: string;
+  gitRef?: string;
+  baseSha?: string;
+  url?: string;
+  stagingUrl?: string;
+  ownershipToken?: string;
+  depth: ScanDepth;
+  mode?: 'diff' | 'full' | 'url' | 'archive';
+  sourceLabel?: string;
+}): Promise<{ auditId: string; eventsUrl: string; cacheHit?: boolean; report?: ServerAuditReport }> {
+  const idemKey = `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const res = await fetch('/api/audits', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idemKey,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as {
+    auditId?: string;
+    audit_id?: string;
+    eventsUrl?: string;
+    stream_url?: string;
+    cache_hit?: boolean;
+    report?: ServerAuditReport;
+    error?: string;
+  };
+  const resolvedId = data.audit_id || data.auditId;
+  if (!res.ok || !resolvedId) {
+    throw new Error(data.error || `Audit failed to start (HTTP ${res.status}).`);
+  }
+  return {
+    auditId: resolvedId,
+    eventsUrl: data.stream_url || data.eventsUrl || `/api/audits/${resolvedId}/events`,
+    cacheHit: data.cache_hit,
+    report: data.report,
+  };
+}
+
+export async function startServerAuditUpload(params: {
+  zipFile?: File;
+  files?: File[];
+  relativePaths?: string[];
+  depth: ScanDepth;
+  sourceLabel?: string;
+}): Promise<{ auditId: string; eventsUrl: string }> {
+  const form = new FormData();
+  form.append('depth', params.depth);
+  if (params.sourceLabel) form.append('sourceLabel', params.sourceLabel);
+
+  if (params.zipFile) {
+    form.append('zipUpload', params.zipFile, params.zipFile.name);
+  } else if (params.files && params.files.length > 0) {
+    params.files.forEach((f, idx) => {
+      form.append('files', f, f.name);
+      form.append('relativePaths', params.relativePaths?.[idx] || f.name);
+    });
+  }
+
+  const idemKey = `idem-up-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const res = await fetch('/api/audits', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idemKey },
+    body: form,
+  });
+  const data = (await res.json()) as {
+    auditId?: string;
+    audit_id?: string;
+    eventsUrl?: string;
+    stream_url?: string;
+    error?: string;
+  };
+  const resolvedId = data.audit_id || data.auditId;
+  if (!res.ok || !resolvedId) {
+    throw new Error(data.error || `Upload audit failed to start (HTTP ${res.status}).`);
+  }
+  return {
+    auditId: resolvedId,
+    eventsUrl: data.stream_url || data.eventsUrl || `/api/audits/${resolvedId}/events`,
+  };
+}
+
+export async function startServerRescan(
+  auditId: string,
+  depth: ScanDepth,
+): Promise<{ auditId: string; eventsUrl: string }> {
+  const res = await fetch(`/api/audits/${encodeURIComponent(auditId)}/rescan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ depth }),
+  });
+  const data = (await res.json()) as {
+    auditId?: string;
+    audit_id?: string;
+    eventsUrl?: string;
+    stream_url?: string;
+    error?: string;
+  };
+  const resolvedId = data.audit_id || data.auditId;
+  if (!res.ok || !resolvedId) {
+    throw new Error(data.error || `Re-scan failed (HTTP ${res.status}).`);
+  }
+  return {
+    auditId: resolvedId,
+    eventsUrl: data.stream_url || data.eventsUrl || `/api/audits/${resolvedId}/events`,
+  };
+}
+
+export function streamAuditEvents(
+  eventsUrl: string,
+  onEvent: (event: AuditStreamEvent) => void,
+): Promise<ServerAuditReport> {
+  return new Promise((resolve, reject) => {
+    const es = new EventSource(eventsUrl);
+    let settled = false;
+
+    es.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(msg.data) as AuditStreamEvent;
+        onEvent(parsed);
+        if (parsed.type === 'complete' && parsed.report && !settled) {
+          settled = true;
+          es.close();
+          resolve(parsed.report);
+        } else if (parsed.type === 'error' && !settled) {
+          settled = true;
+          es.close();
+          reject(new Error(parsed.error || 'Audit failed on server.'));
+        }
+      } catch {
+        // ignore heartbeat comment
+      }
+    };
+
+    es.onerror = () => {
+      if (settled) return;
+      settled = true;
+      es.close();
+      reject(new Error('Lost SSE stream connection to auditing engine.'));
+    };
+  });
+}
+
+export async function askGroundedChat(
+  auditId: string,
+  question: string,
+): Promise<{
+  answer: string;
+  citations: ChatCitation[];
+  grounded: boolean;
+  unseenFilesRefused: string[];
+}> {
+  const res = await fetch(`/api/audits/${encodeURIComponent(auditId)}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) {
+    throw new Error(`Grounded chat returned HTTP ${res.status}`);
+  }
+  return (await res.json()) as {
+    answer: string;
+    citations: ChatCitation[];
+    grounded: boolean;
+    unseenFilesRefused: string[];
+  };
+}

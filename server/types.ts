@@ -1,0 +1,359 @@
+export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+export type ScanDepth = 'fast' | 'quick' | 'deep';
+export type AuditMode = 'diff' | 'full' | 'url' | 'archive';
+export type AuditStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+export type FindingSourceStage =
+  | 'stage1_secret'
+  | 'stage1_sast'
+  | 'stage1_deps'
+  | 'stage1_slop'
+  | 'stage3_dast'
+  | 'stage4_ai_triage'
+  | 'stage4_cross_file';
+export type VerificationStatus = 'NEW' | 'PERSISTENT' | 'VERIFIED_FIXED' | 'REGRESSION';
+export type ToolTarget =
+  | 'antigravity'
+  | 'cursor'
+  | 'claude-code'
+  | 'lovable'
+  | 'bolt'
+  | 'replit'
+  | 'codex';
+
+export type SemanticStackName =
+  | '1. Data Layer & Schema'
+  | '2. Auth, Billing & Security'
+  | '3. API Routes & Backend'
+  | '4. Frontend UI & Components'
+  | '5. Supply Chain & Runtime Config';
+
+export type ReachabilityStatus =
+  | 'PUBLIC_ENTRYPOINT'
+  | 'INTERNAL_REACHABLE'
+  | 'UNREACHABLE_DEAD_CODE';
+
+export interface CodeContextLine {
+  line: number;
+  text: string;
+  highlight: boolean;
+}
+
+export interface FixPromptPayload {
+  tool: ToolTarget;
+  label: string;
+  prompt: string;
+  invariants: string[];
+  verificationCommand: string;
+}
+
+export interface NormalizedFinding {
+  id: string;
+  fingerprint: string;
+  suppressionHash?: string;
+  rank: number;
+  ruleId: string;
+  severity: SeverityLevel;
+  confidence: number;
+  category: string;
+  title: string;
+  summary: string;
+  file: string;
+  line: number;
+  symbol?: string;
+  symbolSignature?: string;
+  snippet: string;
+  evidence: string;
+  codeContext: CodeContextLine[];
+  sourceStage: FindingSourceStage;
+  verificationStatus: VerificationStatus;
+  fixEstimateUsd: number;
+  fixPrompt: string;
+  toolPrompts: Record<ToolTarget, FixPromptPayload>;
+  correlatedStaticFile?: string;
+  correlatedSymbol?: string;
+  falsePositive?: boolean;
+  disputed?: boolean;
+  // Flagship Feature 1: Blast Radius & Risk Score
+  blastRadiusCount?: number;
+  blastRadiusFiles?: string[];
+  findingRiskScore?: number;
+  // Flagship Feature 3: Semantic Grouping
+  semanticStack?: SemanticStackName;
+  // Flagship Feature 5: AI Slop & Entrypoint Reachability
+  reachability?: ReachabilityStatus;
+  entryPoints?: string[];
+  isAiSlop?: boolean;
+}
+
+export interface BlastRadiusSummary {
+  mergeRiskScore: number;
+  mergeRiskLabel: 'Critical' | 'High' | 'Moderate' | 'Low';
+  totalGraphNodes: number;
+  totalGraphEdges: number;
+  publicRoutesCount: number;
+  reactComponentsCount: number;
+  dbModelsCount: number;
+  highImpactFiles: Array<{
+    file: string;
+    downstreamCount: number;
+    riskScore: number;
+    stack: SemanticStackName;
+  }>;
+}
+
+export interface DismissedRuleRecord {
+  id: string;
+  repoId: string;
+  suppressionHash: string;
+  filePath: string;
+  ruleId: string;
+  symbolSignature: string;
+  reason: string;
+  dismissedBy: string;
+  createdAt: string;
+}
+
+export interface LoadedRepoRules {
+  sources: string[];
+  ignoredRuleIds: Set<string>;
+  ignoredPathPrefixes: string[];
+  customGuidance: string[];
+}
+
+export interface SkippedBreakdown {
+  gitignore: number;
+  lockfile: number;
+  vendored: number;
+  binary: number;
+  minified: number;
+  oversized: number;
+  capExceeded: number;
+}
+
+export interface ChangedHunk {
+  file: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  addedContent: string;
+}
+
+export interface CollectedFile {
+  path: string;
+  content: string;
+  sha256: string;
+  bytes: number;
+  lines: number;
+  language: string;
+}
+
+export interface ManifestFile {
+  path: string;
+  content: string;
+  kind:
+    | 'package.json'
+    | 'package-lock.json'
+    | 'pnpm-lock.yaml'
+    | 'yarn.lock'
+    | 'requirements.txt'
+    | 'pyproject.toml';
+}
+
+export interface CodeSymbol {
+  id: string;
+  repoId: string;
+  commitSha: string;
+  file: string;
+  name: string;
+  kind:
+    | 'function'
+    | 'class'
+    | 'method'
+    | 'route'
+    | 'middleware'
+    | 'table'
+    | 'policy'
+    | 'component'
+    | 'const';
+  startLine: number;
+  endLine: number;
+  signature: string;
+  isRoute: boolean;
+  isAuthMiddleware: boolean;
+  isExported?: boolean;
+}
+
+export interface CodeEdge {
+  repoId: string;
+  commitSha: string;
+  fromFile: string;
+  toFile: string;
+  fromSymbol?: string;
+  toSymbol?: string;
+  kind: 'import' | 'export' | 'call' | 'route_handler' | 'middleware';
+}
+
+export interface CodeChunk {
+  id: string;
+  repoId: string;
+  commitSha: string;
+  file: string;
+  symbolName?: string;
+  startLine: number;
+  endLine: number;
+  content: string;
+  embedding: number[];
+}
+
+export interface ContextPacket {
+  id: string;
+  targetFile: string;
+  symbolName?: string;
+  startLine: number;
+  endLine: number;
+  targetCode: string;
+  hunks: ChangedHunk[];
+  callers: Array<{ file: string; symbol?: string; signature?: string }>;
+  callees: Array<{ file: string; symbol?: string; signature?: string }>;
+  authDefinitions: Array<{ file: string; symbol: string; excerpt: string }>;
+  deterministicFindings: Array<{
+    ruleId: string;
+    severity: SeverityLevel;
+    line: number;
+    title: string;
+    evidence: string;
+  }>;
+  estimatedTokens: number;
+  priorityScore: number;
+}
+
+export interface VerificationSummary {
+  previousAuditId: string;
+  newCount: number;
+  persistentCount: number;
+  verifiedFixedCount: number;
+  regressionCount: number;
+  verifiedFixedFingerprints: string[];
+  verifiedFixedTitles: Array<{ ruleId: string; file: string; title: string; fingerprint: string }>;
+}
+
+export interface LlmTelemetry {
+  provider: 'anthropic' | 'gemini' | 'openai' | 'none';
+  fastModel: string | null;
+  reasoningModel: string | null;
+  llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+  pass1Calls: number;
+  pass2Calls: number;
+  pass3Calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  notes: string[];
+}
+
+export interface PrAuditJob {
+  runId: string;
+  installationId: number;
+  owner: string;
+  repo: string;
+  repoFullName: string;
+  prNumber: number;
+  headSha: string;
+  baseSha?: string;
+  title?: string;
+  htmlUrl?: string;
+}
+
+export interface AuditStartRequest {
+  prAudit?: PrAuditJob;
+  repoUrl?: string;
+  localRepoPath?: string;
+  gitRef?: string;
+  baseSha?: string;
+  url?: string;
+  stagingUrl?: string;
+  zipPath?: string;
+  uploadedDir?: string;
+  depth: ScanDepth;
+  mode?: AuditMode;
+  ownershipToken?: string;
+  maxFiles?: number;
+  parentAuditId?: string;
+  sourceLabel?: string;
+  allowLoopbackForTest?: boolean;
+}
+
+export interface AuditEventPayload {
+  seq: number;
+  auditId: string;
+  type: 'queued' | 'stage' | 'progress' | 'finding' | 'complete' | 'error';
+  stage?: string;
+  label?: string;
+  percent?: number;
+  filesScanned?: number;
+  totalFiles?: number;
+  cacheHitRatio?: number;
+  currentFile?: string;
+  finding?: NormalizedFinding;
+  report?: AuditReport;
+  error?: string;
+  timestamp: string;
+}
+
+export interface AuditReport {
+  id: string;
+  repoId: string;
+  commitSha: string;
+  baseSha?: string | null;
+  mode: AuditMode;
+  depth: ScanDepth;
+  status: AuditStatus;
+  sourceLabel: string;
+  repoUrl?: string | null;
+  targetUrl?: string | null;
+  filesScanned: number;
+  linesScanned: number;
+  cacheHits: number;
+  cacheMisses: number;
+  cacheHitRatio: number;
+  isPartial: boolean;
+  skippedBreakdown: SkippedBreakdown;
+  score: number;
+  mergeRiskScore: number;
+  blastRadiusSummary?: BlastRadiusSummary | null;
+  architectureMermaid?: string;
+  repoRulesLoaded?: string[];
+  suppressedCount?: number;
+  unreachableFilteredCount?: number;
+  verdict: string;
+  totalFixUsd: number;
+  counts: Record<SeverityLevel, number>;
+  findings: NormalizedFinding[];
+  notes: string[];
+  verificationSummary?: VerificationSummary | null;
+  llmTelemetry?: LlmTelemetry | null;
+  symbolsCount: number;
+  edgesCount: number;
+  chunksCount: number;
+  parentAuditId?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface ChatCitation {
+  file: string;
+  startLine: number;
+  endLine: number;
+  symbolName?: string;
+  score: number;
+}
+
+export interface ChatResponse {
+  answer: string;
+  citations: ChatCitation[];
+  grounded: boolean;
+  unseenFilesRefused: string[];
+  llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+}

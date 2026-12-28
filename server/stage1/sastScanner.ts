@@ -1,0 +1,342 @@
+import { redactLineSecrets } from '../security/logScrubber.ts';
+import { computeFindingFingerprint } from '../storage/diffEngine.ts';
+import type { CodeContextLine, NormalizedFinding, SeverityLevel } from '../types.ts';
+
+interface SastRule {
+  id: string;
+  severity: SeverityLevel;
+  confidence: number;
+  category: string;
+  title: string;
+  fixEstimateUsd: number;
+  fileFilter?: RegExp;
+  pattern: RegExp;
+  requiresTaint?: boolean;
+  guard?: (content: string, lineText: string, filePath: string, taintVars: Set<string>) => boolean;
+  summary: string;
+}
+
+const TAINT_SOURCE_RE =
+  /(?:req\.(?:body|query|params|headers|cookies)|request\.(?:args|form|json|values|headers|query_params)|(?:url\.)?searchParams\.get|ctx\.request\.body|ctx\.params|ctx\.query|event\.queryStringParameters)/i;
+
+function extractTaintedVars(lines: string[]): Set<string> {
+  const tainted = new Set<string>();
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+
+    // Destructuring: const { id, query } = req.body
+    const destruct = line.match(/(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(.+)/);
+    if (destruct && (TAINT_SOURCE_RE.test(destruct[2]) || [...tainted].some((v) => new RegExp(`\\b${v}\\b`).test(destruct[2])))) {
+      for (const part of destruct[1].split(',')) {
+        const name = part.split(':')[0].split('=')[0].trim();
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) tainted.add(name);
+      }
+      continue;
+    }
+
+    // Simple assignment: const userUrl = req.query.url / user_id = request.args.get("id")
+    const assign = line.match(/^(?:(?:const|let|var)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)/);
+    if (assign) {
+      const [, lhs, rhs] = assign;
+      if (TAINT_SOURCE_RE.test(rhs)) {
+        tainted.add(lhs);
+      } else if (rhs.length < 120) {
+        for (const v of tainted) {
+          if (new RegExp(`\\b${v}\\b`).test(rhs) && !/(?:escape|sanitize|validator|zod|\.parse\(|basename|allowlist)/i.test(rhs)) {
+            tainted.add(lhs);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return tainted;
+}
+
+function lineHasTaint(line: string, tainted: Set<string>): boolean {
+  if (TAINT_SOURCE_RE.test(line)) return true;
+  for (const v of tainted) {
+    if (new RegExp(`\\b${v}\\b`).test(line)) return true;
+  }
+  return false;
+}
+
+function buildContext(lines: string[], idx: number, radius = 2): CodeContextLine[] {
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(lines.length - 1, idx + radius);
+  const out: CodeContextLine[] = [];
+  for (let i = start; i <= end; i++) {
+    out.push({
+      line: i + 1,
+      text: redactLineSecrets(lines[i]),
+      highlight: i === idx,
+    });
+  }
+  return out;
+}
+
+const SAST_RULES: SastRule[] = [
+  {
+    id: 'permissive-rls',
+    severity: 'CRITICAL',
+    confidence: 0.94,
+    category: 'Database',
+    title: 'Database Row-Level Security allows unrestricted access',
+    fixEstimateUsd: 120,
+    fileFilter: /\.sql$/i,
+    pattern: /(USING\s*\(\s*true\s*\)|WITH\s+CHECK\s*\(\s*true\s*\)|DISABLE\s+ROW\s+LEVEL\s+SECURITY)/i,
+    summary: 'Your database policy lets any caller read or modify rows without matching auth.uid() or a role check. This is the single most common cause of full data leaks in Supabase/Postgres apps.',
+  },
+  {
+    id: 'sql-injection',
+    severity: 'CRITICAL',
+    confidence: 0.9,
+    category: 'Injection',
+    title: 'SQL query built via string interpolation or concatenation',
+    fixEstimateUsd: 110,
+    pattern: /(?:SELECT|INSERT|UPDATE|DELETE)\b[^;]*(?:\$\{|"\s*\+|'\s*\+|\+\s*req\.|f['"]SELECT|f['"]INSERT|f['"]UPDATE|f['"]DELETE|\.format\s*\()/i,
+    guard: (_c, line, _p, tainted) =>
+      !/\$[1-9]/.test(line) && (lineHasTaint(line, tainted) || /\$\{/.test(line) || /f['"]/.test(line)),
+    summary: 'User input or dynamic variables are spliced directly into raw SQL text. An attacker can manipulate the query to dump, modify, or delete entire tables.',
+  },
+  {
+    id: 'nosql-injection',
+    severity: 'HIGH',
+    confidence: 0.85,
+    category: 'Injection',
+    title: 'Possible NoSQL operator injection from unvalidated request input',
+    fixEstimateUsd: 90,
+    pattern: /\.(?:find|findOne|deleteOne|deleteMany|updateOne|updateMany)\s*\(\s*(?:req\.body|req\.query|JSON\.parse)/i,
+    summary: 'Raw request objects are passed directly into a MongoDB/NoSQL filter. Attackers can send operators like {"$ne": null} to bypass authentication or dump records.',
+  },
+  {
+    id: 'command-injection',
+    severity: 'CRITICAL',
+    confidence: 0.92,
+    category: 'Injection',
+    title: 'OS command execution interpolates dynamic or untrusted input',
+    fixEstimateUsd: 130,
+    pattern: /(?:child_process\.)?(?:exec|execSync|os\.system|subprocess\.(?:run|Popen|call))\s*\([^)]*(?:\$\{|\+\s*[A-Za-z_]|shell\s*=\s*True)/i,
+    guard: (_c, line, _p, tainted) => {
+      if (/execFile|spawn\s*\([^,]+,\s*\[/.test(line) && !/shell\s*[:=]\s*true/i.test(line)) return false;
+      return /shell\s*[:=]\s*true/i.test(line) || lineHasTaint(line, tainted) || /\$\{/.test(line);
+    },
+    summary: 'Shell commands constructed with string interpolation or shell=True let attackers execute arbitrary commands on your server.',
+  },
+  {
+    id: 'ssrf-unvalidated-fetch',
+    severity: 'HIGH',
+    confidence: 0.86,
+    category: 'SSRF',
+    title: 'Server-side HTTP fetch accepts user-controlled URL without allowlist',
+    fixEstimateUsd: 95,
+    pattern: /\b(?:fetch|axios(?:\.get|\.post)?|requests\.(?:get|post)|http\.get|https\.get)\s*\(\s*(?:req\.|request\.|url|targetUrl|target|webhookUrl|endpoint)/i,
+    guard: (content, line, _p, tainted) =>
+      lineHasTaint(line, tainted) &&
+      !/assertSafePublicUrl|ssrfGuard|allowedHosts|isBlockedIp|ALLOWLIST/i.test(content),
+    summary: 'A backend HTTP request appears to use a caller-supplied URL without blocking private or cloud-metadata IPs (169.254.169.254). Attackers can pivot into internal services.',
+  },
+  {
+    id: 'path-traversal',
+    severity: 'HIGH',
+    confidence: 0.86,
+    category: 'File Safety',
+    title: 'File system operation uses dynamic path without traversal guard',
+    fixEstimateUsd: 85,
+    pattern: /(?:fs\.(?:readFile|readFileSync|writeFile|writeFileSync|unlink|unlinkSync|createReadStream)|open)\s*\([^)]*(?:req\.|request\.|path\.join\s*\(|filePath|filename)/i,
+    guard: (content, line, _p, tainted) =>
+      lineHasTaint(line, tainted) &&
+      !/\.startsWith\s*\([^)]*path\.sep|path\.basename\s*\(|sanitizeZipEntryPath|resolve\s*\([^)]*startsWith/i.test(content),
+    summary: 'Dynamic file paths derived from request parameters may allow "../../" traversal to read or overwrite arbitrary files on the server.',
+  },
+  {
+    id: 'unverified-webhook',
+    severity: 'CRITICAL',
+    confidence: 0.91,
+    category: 'Payments',
+    title: 'Payment or webhook handler does not verify cryptographic signature',
+    fixEstimateUsd: 90,
+    fileFilter: /(webhook|stripe|lemon|paddle|billing|payment)/i,
+    pattern: /(?:req\.json\(\)|req\.body|JSON\.parse|express\.json|checkout\.session\.completed|invoice\.paid)/i,
+    guard: (content) =>
+      /(webhook|stripe|lemon|paddle)/i.test(content) &&
+      !/(constructEvent|verifySignature|stripe-signature|x-hub-signature|hmac|timingSafeEqual|verifyWebhook)/i.test(content),
+    summary: 'Your webhook endpoint processes payment events without verifying the provider’s signature header. Any attacker can POST a forged "paid" event to unlock paid access for free.',
+  },
+  {
+    id: 'missing-auth-mutation',
+    severity: 'HIGH',
+    confidence: 0.78,
+    category: 'Auth',
+    title: 'Mutating API endpoint lacks visible server-side authentication check',
+    fixEstimateUsd: 100,
+    fileFilter: /(api|routes?|functions?|handlers?|controllers?|server)/i,
+    pattern: /(?:app|router)\.(?:post|put|patch|delete)\s*\(\s*['"`](?!\/(?:login|signin|sign-in|signup|register|webhook|health|auth|public|reset))/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(getUser|requireAuth|withAuth|verifyJwt|verifyToken|authenticate|isAuthenticated|authMiddleware|req\.user|session\.user|clerkAuth)/i.test(content);
+    },
+    summary: 'This state-changing route does not show an authentication middleware or session verification check in the file. Verify the caller is logged in and owns the target record.',
+  },
+  {
+    id: 'xss-dom-sink',
+    severity: 'HIGH',
+    confidence: 0.87,
+    category: 'XSS',
+    title: 'Dangerous HTML or eval sink risks Cross-Site Scripting (XSS)',
+    fixEstimateUsd: 70,
+    pattern: /(?:dangerouslySetInnerHTML\s*=\s*\{\{?\s*__html|\.innerHTML\s*=|document\.write\s*\(|\beval\s*\(|new\s+Function\s*\()/i,
+    guard: (content) => !/DOMPurify\.sanitize|sanitizeHtml/i.test(content),
+    summary: 'Raw HTML injection or dynamic code evaluation runs directly in the browser. If any user-supplied text reaches this sink, attackers can hijack accounts and steal sessions.',
+  },
+  {
+    id: 'wildcard-cors-credentials',
+    severity: 'HIGH',
+    confidence: 0.9,
+    category: 'CORS',
+    title: 'Overly permissive CORS configuration exposes API cross-origin',
+    fixEstimateUsd: 55,
+    pattern: /(?:Access-Control-Allow-Origin['"]?\s*[:=]\s*['"]\*['"]|origin\s*:\s*(?:['"]\*['"]|true))/i,
+    guard: (content, line) => /credentials\s*:\s*true|Access-Control-Allow-Credentials/i.test(content) || /\*/.test(line),
+    summary: 'Wildcard or reflected CORS origins allow any website to call your endpoints from a visitor’s browser. Restrict origins to an explicit allowlist.',
+  },
+  {
+    id: 'tls-verification-disabled',
+    severity: 'MEDIUM',
+    confidence: 0.92,
+    category: 'Transport',
+    title: 'TLS certificate verification disabled for outbound connections',
+    fixEstimateUsd: 45,
+    pattern: /(?:rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|verify\s*=\s*False)/i,
+    summary: 'Disabling TLS certificate checks exposes API calls and credentials to man-in-the-middle interception.',
+  },
+  {
+    id: 'login-no-rate-limit',
+    severity: 'MEDIUM',
+    confidence: 0.78,
+    category: 'Auth',
+    title: 'No visible rate limiting on login or password-reset flow',
+    fixEstimateUsd: 75,
+    fileFilter: /(login|signin|sign-in|auth|signup|register|reset[-_]?password)/i,
+    pattern: /(?:signInWithPassword|\/login|\/signin|type=['"]password['"])/i,
+    guard: (content) =>
+      !/rate[-_]?limit|throttle|turnstile|recaptcha|hcaptcha|captcha|maxAttempts|limiter/i.test(content),
+    summary: 'Authentication flows without rate limiting let bots brute-force passwords or spam password reset emails unchecked.',
+  },
+  {
+    id: 'sensitive-local-storage',
+    severity: 'MEDIUM',
+    confidence: 0.84,
+    category: 'Browser Safety',
+    title: 'Sensitive token or credential saved in localStorage',
+    fixEstimateUsd: 65,
+    pattern: /localStorage\.setItem\s*\(\s*['"`][^'"`]*(?:token|password|secret|api[_-]?key|jwt|session)[^'"`]*['"`]/i,
+    summary: 'Browser localStorage is readable by any injected script or malicious extension. Use HttpOnly, Secure, SameSite cookies for auth tokens instead.',
+  },
+  {
+    id: 'hardcoded-credential',
+    severity: 'HIGH',
+    confidence: 0.83,
+    category: 'Secrets',
+    title: 'Hardcoded password or credential literal in code',
+    fixEstimateUsd: 60,
+    pattern: /(?:password|passwd|db_pass|admin_pass|jwt_secret)\s*[:=]\s*['"`][^'"`]{8,}['"`]/i,
+    guard: (_c, line) => !/(?:process\.env|import\.meta\.env|example|placeholder|changeme|your[-_]|type\s*=|label|input)/i.test(line),
+    summary: 'A literal password or signing secret is hardcoded in source code instead of being injected via a secret manager or environment variable.',
+  },
+  {
+    id: 'debug-secret-log',
+    severity: 'LOW',
+    confidence: 0.76,
+    category: 'Hygiene',
+    title: 'Log statement may print sensitive tokens, keys, or passwords',
+    fixEstimateUsd: 25,
+    pattern: /console\.(?:log|debug|info)\s*\([^)]*(?:password|secret|api[_-]?key|access[_-]?token|authorization|service_role)/i,
+    guard: (_c, line) => !/scrubSecrets|redact/i.test(line),
+    summary: 'Logging sensitive values risks leaking credentials into cloud log aggregators, error trackers, or support exports.',
+  },
+  {
+    id: 'insecure-http-external',
+    severity: 'LOW',
+    confidence: 0.74,
+    category: 'Transport',
+    title: 'Plain HTTP URL used for external API or resource',
+    fixEstimateUsd: 25,
+    pattern: /['"`]http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[a-zA-Z0-9.-]+/,
+    guard: (_c, line) => !/xmlns|w3\.org|schemas\.|example\.com|json-schema\.org/i.test(line),
+    summary: 'External requests over plain http:// can be intercepted or tampered with on untrusted networks. Switch to https://.',
+  },
+];
+
+export function scanFileForSast(
+  filePath: string,
+  content: string,
+  depth: 'fast' | 'quick' | 'deep' = 'deep',
+): Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>> {
+  const findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>> = [];
+  const lines = content.split(/\r?\n/);
+  const taintVars = extractTaintedVars(lines);
+
+  const activeRules =
+    depth === 'fast'
+      ? SAST_RULES.filter((r) => r.severity === 'CRITICAL' || r.severity === 'HIGH')
+      : depth === 'quick'
+        ? SAST_RULES.filter((r) => r.severity !== 'LOW')
+        : SAST_RULES;
+
+  for (const rule of activeRules) {
+    if (rule.fileFilter && !rule.fileFilter.test(filePath)) continue;
+
+    let hitsInFile = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('*') || trimmed.startsWith('--')) {
+        continue;
+      }
+      if (!rule.pattern.test(rawLine)) continue;
+      if (rule.guard && !rule.guard(content, rawLine, filePath, taintVars)) continue;
+
+      const redacted = redactLineSecrets(trimmed);
+      const fingerprint = computeFindingFingerprint({
+        ruleId: rule.id,
+        file: filePath,
+        snippet: redacted,
+      });
+
+      const taintedHit = lineHasTaint(rawLine, taintVars);
+      const confidence = Math.min(
+        0.98,
+        Number((rule.confidence + (taintedHit ? 0.05 : 0)).toFixed(2)),
+      );
+
+      findings.push({
+        id: `s1-${fingerprint}`,
+        fingerprint,
+        ruleId: rule.id,
+        severity: rule.severity,
+        confidence,
+        category: rule.category,
+        title: rule.title,
+        summary: rule.summary,
+        file: filePath,
+        line: i + 1,
+        snippet: redacted,
+        evidence: taintedHit
+          ? `Intra-file taint trace links user input to sink (${rule.id}).`
+          : `Matched deterministic SAST rule ${rule.id}.`,
+        codeContext: buildContext(lines, i),
+        sourceStage: 'stage1_sast',
+        fixEstimateUsd: rule.fixEstimateUsd,
+        fixPrompt: '',
+        toolPrompts: {} as NormalizedFinding['toolPrompts'],
+      });
+
+      hitsInFile++;
+      if (hitsInFile >= 2) break; // keep per-file signal crisp on large repos
+    }
+  }
+
+  return findings;
+}

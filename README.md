@@ -1,0 +1,370 @@
+<p align="center">
+  <img src="public/favicon.svg" alt="Secondread logo" width="64" height="64" />
+</p>
+
+<h1 align="center">Secondread</h1>
+
+<p align="center">
+  <strong>AI Code &amp; Security Auditor with Blast Radius Graphs, Semantic Stacks, Fix Prompts for AI Agents, and Automated GitHub PR Reviews.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/TypeScript-7.1-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/Node.js-24-339933?logo=node.js&logoColor=white" alt="Node 24" />
+  <img src="https://img.shields.io/badge/Queues-BullMQ%20%2B%20Redis-DC382D?logo=redis&logoColor=white" alt="BullMQ and Redis" />
+  <img src="https://img.shields.io/badge/Vector%20Index-pgvector%20%2F%20SQLite-336791?logo=postgresql&logoColor=white" alt="pgvector and SQLite" />
+  <img src="https://img.shields.io/badge/GitHub%20App-HMAC%20Webhooks-181717?logo=github&logoColor=white" alt="GitHub App" />
+  <img src="https://img.shields.io/badge/Tests-15%2F15%20Passing-0E6B47" alt="15/15 Tests Passing" />
+</p>
+
+<p align="center">
+  <a href="#system-architecture">Architecture</a> &middot;
+  <a href="#queue-topology--llm-gateway">Queue Topology</a> &middot;
+  <a href="#github-pr-automation-flow">GitHub PR Flow</a> &middot;
+  <a href="#flagship-features">Features</a> &middot;
+  <a href="#api-reference">API Reference</a> &middot;
+  <a href="#quick-start">Quick Start</a> &middot;
+  <a href="GITHUB_APP_SETUP.md">GitHub App Setup</a>
+</p>
+
+---
+
+Secondread scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
+
+<p align="center">
+  <img src="docs/screenshots/report-architecture.png" alt="Secondread live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
+  <br />
+  <sub>Live Secondread report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
+</p>
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Inputs & Clients"]
+        UI["React 19 Web UI (Chat + Report + Grounded Q&A)"]
+        Archive["Folder / ZIP Upload (<= 40 MB)"]
+        WebURL["Live Web App URL (DAST Target)"]
+        GH["GitHub App Webhooks (PR opened / sync / reopened)"]
+    end
+
+    subgraph Security["API & Security Boundary (server/index.ts)"]
+        HMAC["Raw-Body HMAC SHA-256 (timingSafeEqual)"]
+        Guard["SSRF Guard, Zip-Slip Blocker, Rate Limiter, Log Scrubber"]
+        Idem["Idempotency-Key + scan_cache ($0 hits) + Credit Ledger"]
+    end
+
+    subgraph Engine["4-Stage Multi-Scale Auditing Pipeline"]
+        S1["Stage 1: Deterministic Engine<br/>Secrets, SAST, CVEs, AI Slop"]
+        S2["Stage 2: AST Indexer & Graph<br/>Symbols, Edges, Blast Radius, Mermaid"]
+        S3["Stage 3: Live Web Prober (DAST)<br/>Headers, CSP, Cookies, Bundles, RLS"]
+        S4["Stage 4: Reachability Triage<br/>Cross-File Synthesis & Fix Prompts"]
+    end
+
+    subgraph Storage["Persistence & Memory"]
+        DB["SQLite (Embedded) / Postgres + pgvector"]
+        Mem["Team Memory (dismissed_rules) & Repo Rules (AGENTS.md)"]
+        GHDB["github_installations, pr_audit_runs, pr_inline_comments"]
+    end
+
+    subgraph Outputs["Deliverables"]
+        SSE["SSE Event Stream (/api/audits/:id/events)"]
+        Report["Ranked Findings + Semantic Stacks + Diff UI"]
+        Chat["Grounded Chatbot (file/line citations only)"]
+        PRComment["Idempotent PR Summary Comment + Check Run"]
+    end
+
+    UI --> Guard
+    Archive --> Guard
+    WebURL --> Guard
+    GH --> HMAC
+    HMAC --> GHDB
+    HMAC --> Idem
+    Guard --> Idem
+
+    Idem --> S1
+    S1 --> S2
+    S2 --> S3
+    S3 --> S4
+    Mem -. "suppress & guide" .-> S4
+
+    S1 --> DB
+    S2 --> DB
+    S4 --> DB
+
+    S4 --> SSE
+    S4 --> Report
+    DB --> Chat
+    S4 --> PRComment
+    GHDB --> PRComment
+```
+
+---
+
+## Queue Topology & LLM Gateway
+
+Heavy scans never block HTTP requests. `MultiLaneAuditQueue` runs on **BullMQ + Redis** when `REDIS_URL` is configured and seamlessly falls back to an **embedded 4-lane async priority queue** for zero-infra local execution.
+
+```mermaid
+flowchart LR
+    subgraph Priority["Priority Lanes"]
+        P1["paid_rescan (weight: 1)"]
+        P2["paid_audit (weight: 2)"]
+        P3["free_preview (weight: 5)"]
+    end
+
+    subgraph Queues["4-Lane Queue Topology"]
+        Q1["audit-ingest<br/>concurrency: 8"]
+        Q2["audit-static-dast<br/>concurrency: 6"]
+        Q3["audit-llm-triage<br/>concurrency: 4..16"]
+        DLQ["audit-dlq<br/>Dead-Letter + Replay"]
+    end
+
+    subgraph Gateway["Central LLM Gateway (server/stage4/llmGateway.ts)"]
+        Lua["Redis Lua Token-Bucket<br/>RPM + TPM + Daily Cap"]
+        Route["Model Router<br/>Fast (triage) / Reasoning (synthesis)"]
+        Retry["Exp Backoff + Jitter<br/>429/5xx Failover"]
+    end
+
+    subgraph Credits["Credit Lifecycle (productionLedger.ts)"]
+        Res["RESERVED"]
+        Con["CONSUMED"]
+        Ref["REFUNDED (on crash/fail)"]
+    end
+
+    P1 --> Q1
+    P2 --> Q1
+    P3 --> Q1
+    Q1 --> Q2 --> Q3
+    Q3 -- "exhausted retries" --> DLQ
+    Q3 --> Lua --> Route --> Retry
+    Res --> Con
+    Res --> Ref
+```
+
+---
+
+## GitHub PR Automation Flow
+
+Every incoming webhook delivery is verified against the exact raw request bytes (`X-Hub-Signature-256`) using `crypto.timingSafeEqual` **before** JSON parsing. Duplicate `(repo_full_name, pr_number, head_sha)` deliveries are blocked at the database layer, and pushes update **one** summary comment in place instead of spamming PR threads.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant GH as GitHub
+    participant WH as POST /api/webhooks/github
+    participant DB as SQLite / Postgres
+    participant Q as MultiLaneAuditQueue
+    participant W as PR Worker (prWorker.ts)
+
+    GH->>WH: Webhook (raw body + X-Hub-Signature-256)
+    WH->>WH: HMAC SHA-256 timingSafeEqual (401 on mismatch)
+    alt Draft PR (default skip)
+        WH-->>GH: 200 OK { skipped: "draft" }
+    else Duplicate (repo, pr_number, head_sha)
+        WH->>DB: Lookup unique constraint
+        WH-->>GH: 200 OK { duplicate: true }
+    else New scannable PR event
+        WH->>DB: Insert pr_audit_runs (status: queued)
+        WH->>Q: Enqueue PR audit job
+        WH-->>GH: 202 Accepted (< 3s)
+        Q->>W: Dispatch job
+        W->>GH: POST check-runs (in_progress)
+        W->>GH: GET PR files + contents + repo rules
+        W->>W: Filter ignored/lockfiles/500KB + Stage 1/Slop
+        W->>W: Merge prior AST graph -> Blast Radius & Risk Score
+        W->>DB: Persist report, findings, scope graph
+        W->>GH: POST or PATCH single summary comment
+        W->>GH: POST inline review (deduped added lines)
+        W->>GH: PATCH check-runs (action_required / neutral / success)
+        W->>DB: Mark pr_audit_runs completed
+    end
+```
+
+---
+
+## Semantic Stacks & Blast Radius
+
+Findings are never dumped in alphabetical filename order. Every file and finding is classified into one of five architectural layers so reviewers trace risk from data down to UI:
+
+```mermaid
+flowchart LR
+    Data["1. Data Layer & Schema<br/>SQL, migrations, RLS, models"]
+    Auth["2. Auth, Billing & Security<br/>JWT, webhooks, CORS, crypto"]
+    API["3. API Routes & Backend<br/>Controllers, workers, services"]
+    UI["4. Frontend UI & Components<br/>React pages, forms, hooks"]
+    Cfg["5. Supply Chain & Runtime Config<br/>package.json, Docker, env"]
+
+    Data --> Auth --> API --> UI
+    Cfg --> API
+```
+
+---
+
+## Flagship Features
+
+| Feature | Implementation | How It Works |
+| --- | --- | --- |
+| **Whole-Codebase Blast Radius & Merge Risk (0–100)** | `server/stage2/blastRadius.ts` | Language-aware AST & import-graph indexer computes transitive reverse-dependency callers per file, highlighting critical paths (`auth`, `billing`, `payments`, `db`) and public route exposure. |
+| **1-Click "Prompt for AI Agents"** | `server/stage4/pass3Synthesis.ts` | Self-contained, surgical fix prompts tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex** with exact file/line/symbol, downstream Blast Radius files to verify, invariants, and concrete verification steps. |
+| **Visual Architecture Walkthrough & Semantic Stacks** | `src/components/MermaidArchitectureView.tsx` | Auto-generates a valid Mermaid `flowchart LR` from the live AST graph and renders an interactive SVG diagram inside the report alongside 5 Semantic Stack groups. |
+| **"Dismiss & Learn" Team Memory & Repo Rules** | `server/ingestion/repoRulesLoader.ts`, `server/storage/database.ts` | Hashes `sha256(file::ruleId::symbolSignature)` into `dismissed_rules` so dismissed issues stay suppressed across future scans. Reads `AGENTS.md`, `CLAUDE.md`, and `.auditrules.yaml`/`.yml` automatically. |
+| **Zero-AI-Cost "AI Slop" & Reachability Filter** | `server/stage1/aiSlopAndReachability.ts` | Catches empty `catch {}` blocks, unused exports, duplicate helpers, and leftover mock arrays deterministically at `$0` AI cost, then prunes unreachable dead code before LLM reachability triage. |
+| **GitHub App PR Automation** | `server/github/*` | RS256 App JWT → cached installation tokens, idempotent PR summary comment (`PATCH` in place on push), deduplicated inline comments on exact added lines, and GitHub Check Runs. |
+| **Multi-Scale Diff & SHA-256 Caching** | `server/ingestion/fileCollector.ts`, `server/storage/diffEngine.ts` | Respects `.gitignore`, skips lockfiles/vendored/binaries/minified assets/>500 KB files, reuses cached AST/findings by content SHA-256 (verified `>99%` cache hit rate on incremental rescans), and diffs findings (`NEW`, `PERSISTENT`, `VERIFIED_FIXED`, `REGRESSION`). |
+| **Live Web Prober (DAST)** | `server/stage3/webProber.ts`, `server/stage3/correlator.ts` | Same-origin crawler checking security headers, CSP, cookies, CORS, exposed client secrets, source maps, and defensive RLS probes — correlated back to static repo symbols. |
+| **Grounded Security Chatbot** | `server/chat/groundedChat.ts` | Hybrid BM25 + vector retrieval over AST chunks and active findings; cites exact files/lines and refuses ungrounded claims about unseen files. |
+| **Live Red/Green Diff UI** | `src/components/FindingCard.tsx`, `src/styles/layout.css` | Dark obsidian interface with live SSE progress, CodeRabbit-style green/red code hunks, interactive Blast Radius drawers, and zero hardcoded/mock demo data. |
+
+---
+
+## Security & Cost-Protection Controls
+
+- **Webhook Integrity**: `POST /api/webhooks/github` and `POST /api/webhooks/billing` verify HMAC SHA-256 signatures with `crypto.timingSafeEqual` on raw request bytes (`503` fail-closed when secret is unset, `401` on mismatch).
+- **SSRF & Archive Hardening**: `server/security/ssrfGuard.ts` blocks loopback, private CIDRs, and cloud metadata IPs. `server/security/archiveSandbox.ts` inspects raw ZIP central-directory bytes to reject zip-slip (`../`, `..\`) traversal before extraction.
+- **Secret Scrubbing**: `server/security/logScrubber.ts` redacts API keys, tokens, PATs, and URL credentials from logs and API error responses.
+- **Isolated Sandbox**: Optional Docker sandbox (`Dockerfile.sandbox`) runs with `--network=none --read-only --cpus=1 --memory=512m --pids-limit=64 --cap-drop=ALL`.
+- **LLM Spend Protection**: Deterministic Stage 1 + AI Slop + dead-code reachability pruning run locally first; `scan_cache` returns `$0` hits for unchanged targets; Redis Lua token-bucket enforces RPM/TPM/daily limits; reserved credits automatically refund on permanent failure.
+
+---
+
+## API Reference
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /api/health` | Engine status, queue/index backend, LLM provider, `githubAppConfigured` |
+| `GET /api/health/queues` | 4-lane queue depths, oldest job age, cache hit rate, DLQ count, rate limiter snapshot |
+| `POST /api/audits` | Start an audit (`repoUrl`, `url`, `zipUpload`, `files[]`); supports `Idempotency-Key`, `scan_cache`, and credit reservation (`202` or `402 WAITING_FOR_CREDITS`). Alias: `POST /api/audit/start` |
+| `POST /api/audits/workspace` | Run a real self-audit against the local workspace inside an ephemeral sandbox |
+| `GET /api/audits` / `GET /api/audits/:id` | List persisted audits / fetch report + ledger metadata. Alias: `GET /api/audit/:id` |
+| `GET /api/audits/:id/events` | SSE stream of stages, file counters, cache hit ratio, partial findings, completion. Alias: `GET /api/audit/:id/events` |
+| `POST /api/audits/:id/rescan` | Incremental SHA-delta rescan (`paid_rescan` priority weight `1`). Alias: `POST /api/audit/:id/rescan` |
+| `POST /api/audits/:id/chat` | Grounded chatbot Q&A against indexed AST chunks + findings. Alias: `POST /api/audit/:id/chat` |
+| `POST /api/audits/:id/findings/:findingId/dismiss` | **Dismiss & Learn** — persists suppression hash in `dismissed_rules` and recalculates score |
+| `GET /api/dismissed-rules` / `DELETE /api/dismissed-rules/:id` | List or remove Team Memory suppression rules |
+| `POST /api/webhooks/github` | Raw-body HMAC-verified GitHub App webhook (`ping`, `installation`, `installation_repositories`, `pull_request`) |
+| `GET /api/github/runs` / `GET /api/github/installations` | Inspect persisted PR audit runs and GitHub App installations |
+| `POST /api/webhooks/billing` | HMAC-verified idempotent billing webhook (`external_payment_id` unique) that grants credits and resumes `WAITING_FOR_CREDITS` jobs |
+| `GET /api/credits` / `GET /api/dlq` | Inspect user credit account/transactions and dead-letter queue entries |
+
+---
+
+## Database Schema & Migrations
+
+Embedded SQLite initializes automatically under `.secondread-data/`. For PostgreSQL / Supabase deployments, apply the migrations in order:
+
+| Migration | Contents |
+| --- | --- |
+| [0001_create_leads.sql](supabase/migrations/0001_create_leads.sql) | Waitlist `leads` table with RLS |
+| [0002_audit_engine_pgvector.sql](supabase/migrations/0002_audit_engine_pgvector.sql) | `audit_runs`, `audit_findings`, `code_symbols`, `code_edges`, `code_chunks` (pgvector) |
+| [0003_production_billing_and_queues.sql](supabase/migrations/0003_production_billing_and_queues.sql) | `credit_accounts`, `credit_transactions`, `scan_cache`, `idempotency_keys`, DLQ metadata |
+| [0004_flagship_audit_features.sql](supabase/migrations/0004_flagship_audit_features.sql) | Blast Radius, Merge Risk, Mermaid diagram, `dismissed_rules`, AI Slop & reachability columns |
+| [0005_github_app_pr_automation.sql](supabase/migrations/0005_github_app_pr_automation.sql) | `github_installations`, `pr_audit_runs` (`UNIQUE(repo_full_name, pr_number, head_sha)`), `pr_inline_comments` |
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js 24+** (uses built-in `node:sqlite`)
+- **npm**
+- Optional: **Docker** (for Redis + pgvector or isolated `--network=none` sandbox)
+
+### 1. Install & Configure
+
+```bash
+git clone https://github.com/Dharunroshan10/secondread.git
+cd secondread
+npm install
+cp .env.example .env
+```
+
+Without Redis, Postgres, or LLM keys, Secondread still runs end-to-end using embedded SQLite storage, the 4-lane async queue, hybrid BM25+vector search, deterministic static/AST/AI-Slop scanning, and surgical prompt synthesis.
+
+### 2. Run Engine + Frontend
+
+```bash
+# Runs backend engine (http://127.0.0.1:4174) and Vite UI (http://localhost:5173) together
+npm run dev:all
+```
+
+Or separately:
+
+```bash
+npm run server:start   # Engine API on 127.0.0.1:4174
+npm run dev            # Vite dev server (proxies /api -> 127.0.0.1:4174)
+```
+
+### 3. Optional: Redis + PostgreSQL (pgvector)
+
+```bash
+docker compose up -d redis postgres
+```
+
+Set `REDIS_URL=redis://127.0.0.1:6379` and `DATABASE_URL=postgres://secondread:secondread_dev_change_me@127.0.0.1:5432/secondread` in `.env` to enable distributed BullMQ queues and pgvector indexing.
+
+### 4. GitHub App PR Automation
+
+Follow the step-by-step checklist in **[GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)** for minimal permissions, webhook subscriptions, `.pem` key formatting, and local testing with `smee.io` or `ngrok`.
+
+---
+
+## Testing & Verification
+
+```bash
+npm run typecheck:server   # Strict TypeScript check for server/
+npm run build              # Frontend tsc --noEmit + Vite production build
+npm run test:engine        # All 4 integration test suites (15/15 passing)
+```
+
+| Test Suite | Coverage |
+| --- | --- |
+| [auditEngine.test.ts](server/__tests__/auditEngine.test.ts) | Secret scrubbing, SSRF blocks, 1,050+ file repo audit + SSE, `>99%` SHA-cache incremental rescan, zip-slip rejection, Stage 3 DAST prober, grounded chatbot (7/7) |
+| [flagshipFeatures.test.ts](server/__tests__/flagshipFeatures.test.ts) | Blast Radius, Merge Risk, AI Slop, dead-code reachability pruning, Semantic Stacks, Mermaid flowchart, `Dismiss & Learn` Team Memory persistence (2/2) |
+| [githubPrAutomation.test.ts](server/__tests__/githubPrAutomation.test.ts) | Invalid HMAC `401`, draft skip, RS256 App JWT & token caching, live PR scan + cross-file Blast Radius, duplicate `head_sha` dedup, in-place `PATCH` summary comment, Check Run `action_required`, installation upsert/delete (3/3) |
+| [productionApi.test.ts](server/__tests__/productionApi.test.ts) | HMAC billing webhook idempotency, `Idempotency-Key`, `$0` `scan_cache` hits, `WAITING_FOR_CREDITS`, `/api/health/queues` metrics (3/3) |
+
+---
+
+## Repository Layout
+
+```text
+secondread/
+├── server/
+│   ├── index.ts                  # Express API, raw-body webhooks, SSE, graceful shutdown
+│   ├── types.ts                  # Shared report, finding, AST, PR job contracts
+│   ├── github/                   # GitHub App JWT client, store, PR comment formatter, webhook, worker
+│   ├── ingestion/                # .gitignore-aware collector, git diff/clone, AGENTS.md/.auditrules loader
+│   ├── pipeline/                 # End-to-end 4-stage audit orchestrator
+│   ├── queue/                    # 4-lane BullMQ/embedded queue + Redis Lua RPM/TPM limiter
+│   ├── security/                 # SSRF guard, zip-slip sandbox, Docker runner, log scrubber, HMAC auth
+│   ├── stage1/                   # Secret, SAST, dependency/CVE, AI Slop & reachability analyzers
+│   ├── stage2/                   # Language-aware AST parser, Blast Radius graph, Mermaid, chunker, pgvector
+│   ├── stage3/                   # Live web crawler / DAST prober & static-to-runtime correlator
+│   ├── stage4/                   # LLM gateway, model router, multi-pass synthesis, tool fix prompts
+│   ├── storage/                  # SQLite DB, verification diff engine, credit/idempotency ledger
+│   ├── chat/                     # Grounded BM25 + vector Q&A assistant
+│   └── __tests__/                # 4 live integration test suites (15/15 passing)
+├── src/
+│   ├── App.tsx                   # Chat + Report workspace state & SSE hydration
+│   ├── components/               # FindingCard, MermaidArchitectureView, RankedReportView, ScorecardSummary, Composer, Sidebar
+│   ├── lib/                      # API client, SSE stream client, client helpers
+│   ├── styles/                   # Obsidian Apple design tokens & layout CSS (green/red diffs)
+│   └── types/                    # Frontend audit contracts
+├── supabase/migrations/          # Postgres/pgvector migrations (0001–0005)
+├── docs/screenshots/             # Live UI preview screenshot
+├── docker-compose.yml            # Redis + pgvector stack
+├── Dockerfile.sandbox            # Hardened non-root sandbox image
+├── GITHUB_APP_SETUP.md           # GitHub App permissions, webhook & smee.io guide
+└── package.json
+```
+
+---
+
+<p align="center">
+  Built by <a href="https://github.com/Dharunroshan10">Dharunroshan S</a>
+</p>

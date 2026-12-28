@@ -1,0 +1,46 @@
+{
+  "name": "secondread-landing",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "server": "tsx watch server/index.ts",
+    "server:start": "tsx server/index.ts",
+    "dev:all": "concurrently \"npm run server\" \"npm run dev\"",
+    "build": "tsc --noEmit && vite build",
+    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "@tailwindcss/vite": "4.3.5",
+    "bullmq": "^6.9.3",
+    "express": "^5.3.0",
+    "framer-motion": "15.0.3",
+    "ignore": "^7.0.18",
+    "ioredis": "^6.2.0",
+    "jszip": "3.10.2",
+    "lucide-react": "1.96.0",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

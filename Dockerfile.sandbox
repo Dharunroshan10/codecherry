@@ -1,0 +1,12 @@
+FROM node:24-alpine
+
+RUN apk add --no-cache git ca-certificates && \
+    addgroup -S scanner && adduser -S scanner -G scanner
+
+WORKDIR /sandbox
+
+USER scanner
+
+# Default command overridden per ephemeral isolated run:
+# docker run --rm --network=none --read-only --cpus=1 --memory=512m --pids-limit=64 --cap-drop=ALL ...
+CMD ["node", "-v"]
