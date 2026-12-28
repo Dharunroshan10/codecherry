@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="#why-codewhale-comparison-with-coderabbit--codeant-ai">Comparison</a> &middot;
   <a href="#system-architecture">Architecture</a> &middot;
   <a href="#queue-topology--llm-gateway">Queue Topology</a> &middot;
   <a href="#github-pr-automation-flow">GitHub PR Flow</a> &middot;
@@ -37,6 +38,39 @@ CodeWhale scans **1,000+ file repositories**, **uploaded `.zip`/folder archives*
   <br />
   <sub>Live CodeWhale report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
 </p>
+
+---
+
+## Why CodeWhale? (Comparison with CodeRabbit & CodeAnt AI)
+
+**CodeRabbit** and **CodeAnt AI** are built primarily for engineering teams managing pull requests and CI pipelines inside enterprise DevSecOps workflows. **CodeWhale** is built from the ground up for **AI-assisted founders** (Lovable, Bolt, Replit, Cursor) and lean product teams who need an instant, zero-jargon security scorecard, live-app verification, and **copy-pasteable prompts to fix issues safely** without paying per-seat engineering team pricing or dumping entire repos into LLMs.
+
+| Capability | **CodeWhale** | **CodeRabbit** | **CodeAnt AI** |
+| --- | --- | --- | --- |
+| **Primary Audience** | Non-technical / AI-first founders & solo builders (plus dev teams) | Software engineering teams reviewing daily PRs | Engineering & DevSecOps orgs standardizing AppSec + quality |
+| **How You Start a Scan** | **Upload folder / `.zip`, paste a Live URL, paste a public repo, or connect GitHub PRs** (chat-first UI, no mandatory IDE setup) | Connect Git provider PRs (GitHub, GitLab, Bitbucket, Azure DevOps) + CLI / IDE | Connect Git provider PRs & CI/CD pipelines + IDE / CLI |
+| **Live App DAST Probing** | **Built-in Stage 3 Live URL Prober** — crawls rendered routes, headers, CSP, CORS, cookies, JS bundle secrets, source maps, & read-only RLS exposure, correlated back to code | SAST / SCA / AST in-pipeline only (no external live-URL DAST crawler) | Code/config pipeline focus (SAST, Secrets, IaC, SCA) rather than live-URL DAST |
+| **Output & Actionability** | **0–100 Safety Score + Merge Risk Score**, plain-English business impact, fair fix estimate, & **1-click surgical Fix Prompts** for Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex | Engineer-focused line-by-line PR comments, summaries, and inline code diff suggestions | Engineer/AppSec dashboards, PR comments, quality gates, and automated fix PRs |
+| **LLM Cost & Token Control** | **Strict 2-Layer Hybrid Architecture**: Layer 1 runs deterministic SAST, secrets, CVEs, AI Slop, AST & DAST at **`$0` AI spend** first; Free plan stops cleanly at `$0`. Layer 2 sends only `<= 3,500`-token context slices | Managed AI PR review + integrated static linters; Deep Scan / cloud runs consume plan usage | Multi-scanner static pipeline + AI review & autofix credits/quotas |
+| **Hallucination Guardrails** | **3-Pass Pipeline (Pass A Triage → Pass B Reasoning → Pass C Cross-Family Judge)** + confidence `>= 0.75` gate, real file/line existence checks, truncation packet splitting, & strict Zod retry | AST context + static analyzer grounding + repository learnings | Reachability / exploitability filtering (`SAST` & `SCA`) + custom org rules |
+| **Blast Radius & Architecture Map** | **Transitive AST caller Blast Radius** + **5 Semantic Stacks** (`Data Layer` → `Auth & Billing` → `API` → `UI` → `Config`) + **SVG Mermaid architecture walkthrough** | AST call-graph, PR sequence diagrams, Attack Surface & Blast Radius (Advanced tier) | Call-graph SCA reachability, dead-code & complexity tracking |
+| **Vibe-Code & "AI Slop" Checks** | **Built-in `$0` AI Slop detector** (empty `catch {}`, leftover mock arrays in prod paths, unused exports, duplicate helpers) + Supabase RLS & Stripe webhook signature/idempotency rules | General linters & code smell rules configurable via `.coderabbit.yaml` | Dedicated Code Quality metrics (dead code, duplicates, complexity, coverage gates) |
+| **Team Memory & Repo Rules** | **`Dismiss & Learn`** SHA-256 `(file + rule + symbol)` persistent team memory + reads **`AGENTS.md`, `CLAUDE.md`, `.auditrules.yaml`** | Learns from PR review feedback + reads `.coderabbit.yaml`, `CLAUDE.md`, rules files | Natural-language custom review rules + Jira / Linear / Slack SLA tracking |
+| **Model Failover & Control** | **Multi-provider BYO & automatic failover** (e.g. Google Gemini primary → automatic **NVIDIA NIM** failover on quota/429; supports OpenAI & Anthropic) | Managed closed SaaS model routing | Managed SaaS model routing (Enterprise VPC / on-prem options) |
+| **Self-Hosting & Infrastructure** | **Open, self-hostable TypeScript + Node 24 stack** — zero-config embedded SQLite or Docker Redis (BullMQ) + `pgvector` + `--network=none` sandbox | Cloud SaaS (Enterprise self-hosted tier) | Cloud SaaS (Enterprise on-prem / VPC tier) |
+| **Pricing Model** | **Founder-friendly usage tiers** (`$0` deterministic Layer 1 scorecard; pay-per-audit / solo scaling instead of per-developer seat bloat) | Per-developer monthly seats (`~$24–$30/dev/mo` Essentials; `~$72–$90/dev/mo` Advanced for CodeRabbit Secure) | Per-developer monthly seats (Free up to 10 devs / 250k LOC; `~$24/dev/mo` per module; `~$40/dev/mo` bundled) |
+
+### Key Differentiators at a Glance
+
+- **Built for owners who direct AI builders, not just senior PR reviewers:** Instead of leaving terse developer diff comments or raw Semgrep SARIF logs, CodeWhale gives every bug a business-risk sentence, downstream Blast Radius count, and a tool-specific **Prompt for AI Agents** ready to paste straight into Lovable, Cursor, Bolt, Replit, Antigravity, or Claude Code.
+- **Static + Live URL correlation in one scan:** Neither CodeRabbit nor CodeAnt probes your live deployed app URL out of the box; CodeWhale crawls your running site for missing CSP/CORS, leaked frontend secrets, source maps, and open Supabase/PostgREST tables and links runtime exposures directly to source files.
+- **Verifiable `$0` Layer 1 before spending a single AI token:** Free-tier users still get real deterministic security findings, AST Blast Radius, AI Slop detection, and a 0–100 Safety Score without burning LLM API credits. When AI review runs, a **cross-family Pass C Judge** (e.g., NVIDIA NIM verifying Google Gemini) drops ungrounded findings and hallucinations programmatically.
+
+### When to Choose Which
+
+- **Choose CodeWhale** when you built an app with Lovable, Bolt, Replit, or Cursor (or run a lean product team), want both **repo/zip audits and live-URL security probing** from one chat/report workspace, need **copy-paste AI fix prompts** and cross-family anti-hallucination guarantees, or want a **self-hostable engine** with Gemini-to-NVIDIA failover.
+- **Choose CodeRabbit** when you run an active engineering team primarily inside GitHub/GitLab/Bitbucket PRs and want deep conversational PR walkthroughs, IDE CLI reviews, and enterprise CodeRabbit Secure PR gating.
+- **Choose CodeAnt AI** when a multi-team organization needs unified PR reviews alongside strict org-wide **Infrastructure-as-Code (Terraform/K8s) scanning, SBOM generation, Jira/Linear SLA dashboards, and SOC 2 / HIPAA compliance reporting**.
 
 ---
 
