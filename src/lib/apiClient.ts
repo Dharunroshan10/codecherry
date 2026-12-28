@@ -1,4 +1,3 @@
-import { getActiveSupabaseSession } from './supabase';
 import type {
   BlastRadiusSummary,
   ChatCitation,
@@ -156,14 +155,8 @@ let sessionPromise: Promise<void> | null = null;
 let syncedTokenKey: string | null = null;
 
 export async function syncServerSession(explicitAccessToken?: string | null): Promise<void> {
-  const session =
-    explicitAccessToken !== undefined ? null : await getActiveSupabaseSession();
-  const accessToken =
-    explicitAccessToken !== undefined
-      ? explicitAccessToken
-      : (session?.access_token ?? null);
-
-  const nextKey = accessToken ? `sb:${accessToken.slice(-24)}` : 'anon';
+  const accessToken = explicitAccessToken ?? null;
+  const nextKey = accessToken ? `tok:${accessToken.slice(-24)}` : 'cookie';
   if (sessionPromise && syncedTokenKey === nextKey) {
     return sessionPromise;
   }
@@ -202,18 +195,9 @@ export async function clearServerSession(): Promise<void> {
 }
 
 async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const session = await getActiveSupabaseSession();
-  const accessToken = session?.access_token ?? null;
-  await syncServerSession(accessToken);
-
-  const mergedHeaders = new Headers(init.headers ?? undefined);
-  if (accessToken && !mergedHeaders.has('Authorization')) {
-    mergedHeaders.set('Authorization', `Bearer ${accessToken}`);
-  }
-
+  await syncServerSession();
   return fetch(input, {
     ...init,
-    headers: mergedHeaders,
     credentials: 'include',
   });
 }

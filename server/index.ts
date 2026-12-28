@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { toNodeHandler } from 'better-auth/node';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import {
+  getBetterAuthCallbackUrl,
+  getBetterAuthInstance,
+  isBetterAuthDbReady,
+  isBetterAuthGoogleReady,
+} from './auth.ts';
 import { answerGroundedQuestion } from './chat/groundedChat.ts';
 import { loadDotEnv } from './envLoader.ts';
 import {
@@ -259,6 +266,36 @@ export function createApp(options?: {
       },
     }),
   );
+
+  // Better Auth config status endpoint (public metadata, zero secrets)
+  app.get('/api/auth/config', (req: Request, res: Response) => {
+    const origin =
+      (req.header('origin') || '').trim() ||
+      `${req.protocol}://${req.get('host') || '127.0.0.1:4173'}`;
+    res.json({
+      ok: true,
+      provider: 'better-auth',
+      dbConfigured: isBetterAuthDbReady(),
+      googleConfigured: isBetterAuthGoogleReady(),
+      callbackUrl: getBetterAuthCallbackUrl(origin),
+    });
+  });
+
+  // Mount Better Auth handler BEFORE express.json() so it reads raw request bodies cleanly.
+  // Skip internal custom endpoints (/api/auth/session, /api/auth/logout, /api/auth/config).
+  app.all('/api/auth/*splat', (req: Request, res: Response, next) => {
+    const reqPath = req.path.replace(/\/+$/, '');
+    if (
+      reqPath === '/api/auth/session' ||
+      reqPath === '/api/auth/logout' ||
+      reqPath === '/api/auth/config'
+    ) {
+      next();
+      return;
+    }
+    const nodeHandler = toNodeHandler(getBetterAuthInstance());
+    void nodeHandler(req, res);
+  });
 
   // Capture rawBody for HMAC verification on billing webhook
   app.use(

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import type { User } from '@supabase/supabase-js';
 import { FolderUp } from 'lucide-react';
 import {
   askGroundedChat,
@@ -13,16 +12,11 @@ import {
   startServerRescan,
   startWorkspaceSelfAudit,
   streamAuditEvents,
-  syncServerSession,
   type AuditStreamEvent,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
+import { authClient, getDisplayUser, signOutBetterAuth } from './lib/authClient';
 import { fetchPublicGitHubFiles, parseGitHubUrl } from './lib/github';
-import {
-  getUserDisplayProfile,
-  signOutSupabase,
-  supabase,
-} from './lib/supabase';
 import {
   MAX_FILE_BYTES,
   MAX_SCAN_FILES,
@@ -150,8 +144,8 @@ function extractOAuthCallbackError(): string | null {
 }
 
 export function App() {
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(supabase));
+  const { data: betterAuthSession, isPending: authLoading } = authClient.useSession();
+  const authUser = betterAuthSession?.user ?? null;
   const [loginDismissed, setLoginDismissed] = useState(false);
   const [oauthError] = useState<string | null>(extractOAuthCallbackError);
 
@@ -169,47 +163,6 @@ export function App() {
   const [rescanning, setRescanning] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [isDragging, setIsDragging] = useState(false);
-
-  useEffect(() => {
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
-    }
-
-    let active = true;
-
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const currentUser = data.session?.user ?? null;
-      setAuthUser(currentUser);
-      setAuthLoading(false);
-      if (data.session?.access_token) {
-        void syncServerSession(data.session.access_token);
-      }
-      if (window.location.search.includes('code=')) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!active) return;
-      const nextUser = nextSession?.user ?? null;
-      setAuthUser(nextUser);
-      setAuthLoading(false);
-      if (nextSession?.access_token) {
-        setLoginDismissed(false);
-        void syncServerSession(nextSession.access_token);
-        if (window.location.search.includes('code=')) {
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
-      }
-    });
-
-    return () => {
-      active = false;
-      listener.subscription.unsubscribe();
-    };
-  }, []);
 
   const showLoginScreen = !authUser && !loginDismissed;
 
@@ -1115,13 +1068,12 @@ export function App() {
   };
 
   async function handleSignOut() {
-    await signOutSupabase();
+    await signOutBetterAuth();
     await clearServerSession();
-    setAuthUser(null);
     setLoginDismissed(false);
   }
 
-  const userProfile = authUser ? getUserDisplayProfile(authUser) : null;
+  const userProfile = authUser ? getDisplayUser(authUser) : null;
 
   if (showLoginScreen) {
     return (

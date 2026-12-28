@@ -3,10 +3,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { AlertCircle, Check, Copy } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import {
-  isSupabaseConfigured,
-  signInWithGoogleOAuth,
-  supabaseProjectUrl,
-} from '../lib/supabase';
+  checkBetterAuthStatus,
+  signInWithGoogleBetterAuth,
+} from '../lib/authClient';
 
 interface LoginPageProps {
   onBack?: () => void;
@@ -237,14 +236,19 @@ export function LoginPage({
   const [btnHovered, setBtnHovered] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const [copiedCallback, setCopiedCallback] = useState(false);
+  const [callbackUrl, setCallbackUrl] = useState<string>(() =>
+    typeof window !== 'undefined' ? `${window.location.origin}/api/auth/callback/google` : '',
+  );
 
   useEffect(() => {
     if (initialError) setErrorMsg(initialError);
   }, [initialError]);
 
-  const callbackUrl = supabaseProjectUrl
-    ? `${supabaseProjectUrl}/auth/v1/callback`
-    : '';
+  useEffect(() => {
+    void checkBetterAuthStatus().then((status) => {
+      if (status.callbackUrl) setCallbackUrl(status.callbackUrl);
+    });
+  }, []);
 
   async function handleGoogleLogin() {
     if (signingIn || authInitializing) return;
@@ -252,7 +256,7 @@ export function LoginPage({
     setSigningIn(true);
 
     try {
-      await signInWithGoogleOAuth();
+      await signInWithGoogleBetterAuth();
     } catch (err) {
       setSigningIn(false);
       setErrorMsg(
@@ -353,7 +357,7 @@ export function LoginPage({
                   <AlertCircle size={15} className="login-alert__icon" aria-hidden="true" />
                   <p className="login-alert__text">{errorMsg}</p>
                 </div>
-                {callbackUrl && errorMsg.includes('/auth/v1/callback') && (
+                {callbackUrl && errorMsg.includes('/api/auth/callback/google') && (
                   <button
                     type="button"
                     className="login-alert__copy"
@@ -367,7 +371,7 @@ export function LoginPage({
                     ) : (
                       <>
                         <Copy size={12} aria-hidden="true" />
-                        <span>Copy Supabase OAuth callback URI</span>
+                        <span>Copy Google callback URI</span>
                       </>
                     )}
                   </button>
@@ -375,13 +379,6 @@ export function LoginPage({
               </motion.div>
             )}
           </AnimatePresence>
-
-          {!isSupabaseConfigured && !errorMsg && (
-            <p className="login-card__hint">
-              Configure <code>VITE_SUPABASE_URL</code> &amp;{' '}
-              <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env</code> to enable Google OAuth.
-            </p>
-          )}
         </motion.div>
       </motion.div>
     </div>

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { fromNodeHeaders } from 'better-auth/node';
+import { getBetterAuthInstance, isBetterAuthDbReady } from '../auth.ts';
 import type { AuditDatabase } from '../storage/database.ts';
 import type { AuditReport } from '../types.ts';
 import { safeFetch } from './ssrfGuard.ts';
@@ -15,7 +17,7 @@ const DEV_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 export interface AuthenticatedUser {
   id: string;
   role: 'authenticated' | 'service';
-  source?: 'supabase' | 'anon';
+  source?: 'better-auth' | 'supabase' | 'anon';
 }
 
 export class UnauthorizedError extends Error {
@@ -211,6 +213,29 @@ export async function requireAuthUser(req: Request): Promise<AuthenticatedUser> 
   }
 
   const cookies = parseCookies(req.header('cookie'));
+
+  // 1. Verify Better Auth session cookie when database is configured
+  if (
+    isBetterAuthDbReady() &&
+    (cookies['better-auth.session_token'] || cookies['__Secure-better-auth.session_token'])
+  ) {
+    try {
+      const baSession = await getBetterAuthInstance().api.getSession({
+        headers: fromNodeHeaders(req.headers),
+      });
+      if (baSession?.user?.id) {
+        return {
+          id: baSession.user.id,
+          role: 'authenticated',
+          source: 'better-auth',
+        };
+      }
+    } catch {
+      // Fall through to signed cookie check
+    }
+  }
+
+  // 2. Verify signed CodeWhale HttpOnly session cookie
   const sessionCookie = cookies[SESSION_COOKIE_NAME];
   if (sessionCookie) {
     const cookieUser = verifyAuthJwt(sessionCookie);
