@@ -229,6 +229,8 @@ export class AuditDatabase {
       "ALTER TABLE audit_runs ADD COLUMN stage_1_findings_json TEXT NOT NULL DEFAULT '[]'",
       "ALTER TABLE audit_runs ADD COLUMN stage_3_issues_json TEXT NOT NULL DEFAULT '[]'",
       "ALTER TABLE audit_runs ADD COLUMN prompt_versions_json TEXT",
+      "ALTER TABLE audit_runs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE dismissed_rules ADD COLUMN user_id TEXT NOT NULL DEFAULT ''",
     ];
     for (const sql of additiveColumns) {
       try {
@@ -237,26 +239,32 @@ export class AuditDatabase {
         // Column already exists
       }
     }
+    try {
+      this.db.exec('CREATE INDEX IF NOT EXISTS idx_audit_runs_user_created ON audit_runs (user_id, created_at DESC)');
+    } catch {
+      // ignore if index exists
+    }
   }
 
   insertRun(report: AuditReport, jobPayload?: unknown): void {
     const stmt = this.db.prepare(`
       INSERT INTO audit_runs (
-        id, repo_id, commit_sha, base_sha, mode, depth, status, source_label,
+        id, user_id, repo_id, commit_sha, base_sha, mode, depth, status, source_label,
         repo_url, target_url, files_scanned, lines_scanned, cache_hits, cache_misses,
         cache_hit_ratio, is_partial, skipped_breakdown, score, verdict, total_fix_usd,
-        counts, verification_summary, llm_telemetry, notes, symbols_count, edges_count,
+        counts, verification_summary, llm_telemetry, notes, plan_tier, symbols_count, edges_count,
         chunks_count, parent_audit_id, error_message, job_payload, created_at, updated_at, completed_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
       report.id,
+      report.userId ?? '',
       report.repoId,
       report.commitSha,
       report.baseSha ?? null,
@@ -280,6 +288,7 @@ export class AuditDatabase {
       report.verificationSummary ? JSON.stringify(report.verificationSummary) : null,
       report.llmTelemetry ? JSON.stringify(report.llmTelemetry) : null,
       JSON.stringify(report.notes),
+      report.planTier ?? 'free',
       report.symbolsCount,
       report.edgesCount,
       report.chunksCount,
@@ -468,7 +477,7 @@ export class AuditDatabase {
     reason: string;
     dismissedBy: string;
   }): { dismissed: DismissedRuleRecord; updatedReport: AuditReport } | null {
-    const report = this.getReport(params.auditId);
+    const report = this.getReportForUser(params.auditId, params.dismissedBy);
     if (!report) return null;
     const target = report.findings.find((f) => f.id === params.findingId);
     if (!target) return null;
@@ -490,11 +499,12 @@ export class AuditDatabase {
     this.db
       .prepare(`
         INSERT OR REPLACE INTO dismissed_rules (
-          id, repo_id, suppression_hash, file_path, rule_id, symbol_signature, reason, dismissed_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, user_id, repo_id, suppression_hash, file_path, rule_id, symbol_signature, reason, dismissed_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         record.id,
+        params.dismissedBy,
         record.repoId,
         record.suppressionHash,
         record.filePath,
@@ -582,6 +592,34 @@ export class AuditDatabase {
     return Number(res.changes ?? 0) > 0;
   }
 
+  listDismissedRulesForUser(userId: string, repoId?: string): DismissedRuleRecord[] {
+    const rows = repoId
+      ? (this.db
+          .prepare('SELECT * FROM dismissed_rules WHERE (user_id = ? OR dismissed_by = ?) AND repo_id = ? ORDER BY created_at DESC')
+          .all(userId, userId, repoId) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM dismissed_rules WHERE (user_id = ? OR dismissed_by = ?) ORDER BY created_at DESC LIMIT 100')
+          .all(userId, userId) as Array<Record<string, unknown>>);
+    return rows.map((r) => ({
+      id: String(r.id),
+      repoId: String(r.repo_id),
+      suppressionHash: String(r.suppression_hash),
+      filePath: String(r.file_path),
+      ruleId: String(r.rule_id),
+      symbolSignature: String(r.symbol_signature),
+      reason: String(r.reason),
+      dismissedBy: String(r.dismissed_by),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  deleteDismissedRuleForUser(id: string, userId: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM dismissed_rules WHERE id = ? AND (user_id = ? OR dismissed_by = ?)')
+      .run(id, userId, userId);
+    return Number(res.changes ?? 0) > 0;
+  }
+
   getReport(auditId: string): AuditReport | null {
     const row = this.db
       .prepare('SELECT * FROM audit_runs WHERE id = ?')
@@ -590,10 +628,25 @@ export class AuditDatabase {
     return this.mapRunRow(row, this.getFindings(auditId));
   }
 
+  getReportForUser(auditId: string, userId: string): AuditReport | null {
+    const row = this.db
+      .prepare('SELECT * FROM audit_runs WHERE id = ? AND user_id = ?')
+      .get(auditId, userId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return this.mapRunRow(row, this.getFindings(auditId));
+  }
+
   listReports(limit = 30): AuditReport[] {
     const rows = this.db
       .prepare('SELECT * FROM audit_runs ORDER BY created_at DESC LIMIT ?')
       .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.mapRunRow(row, this.getFindings(String(row.id))));
+  }
+
+  listReportsForUser(userId: string, limit = 30): AuditReport[] {
+    const rows = this.db
+      .prepare('SELECT * FROM audit_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
+      .all(userId, limit) as Array<Record<string, unknown>>;
     return rows.map((row) => this.mapRunRow(row, this.getFindings(String(row.id))));
   }
 
@@ -634,6 +687,7 @@ export class AuditDatabase {
   private mapRunRow(row: Record<string, unknown>, findings: NormalizedFinding[]): AuditReport {
     return {
       id: String(row.id),
+      userId: row.user_id ? String(row.user_id) : '',
       repoId: String(row.repo_id),
       commitSha: String(row.commit_sha),
       baseSha: row.base_sha ? String(row.base_sha) : null,

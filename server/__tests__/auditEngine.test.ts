@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import JSZip from 'jszip';
 import { createApp, type CreatedAuditServer } from '../index.ts';
+import { signAuthJwt } from '../security/authz.ts';
 import { scrubSecrets } from '../security/logScrubber.ts';
 import { assertSafePublicUrl, SsrfError } from '../security/ssrfGuard.ts';
 import type { AuditEventPayload, AuditReport } from '../types.ts';
@@ -19,9 +20,12 @@ let repoDir: string;
 let baseCommitSha: string;
 let mockTargetServer: http.Server;
 let mockTargetUrl: string;
+let authToken = '';
 
 async function readSseReport(eventsUrl: string): Promise<{ events: AuditEventPayload[]; report: AuditReport }> {
-  const res = await fetch(`${apiBase}${eventsUrl}`);
+  const res = await fetch(`${apiBase}${eventsUrl}`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
   assert.equal(res.status, 200, `SSE endpoint returned ${res.status}`);
   const text = await res.text();
   const events: AuditEventPayload[] = [];
@@ -40,6 +44,7 @@ before(async () => {
   delete process.env.GOOGLE_API_KEY;
   delete process.env.OPENAI_API_KEY;
   delete process.env.NVIDIA_API_KEY;
+  authToken = signAuthJwt({ sub: 'audit-engine-tester' });
 
   tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-test-'));
   repoDir = path.join(tempRoot, 'big-repo');
@@ -175,7 +180,7 @@ let firstAuditId = '';
 test('3. Full 1,050+ file repo audit via async queue + SSE streams real findings & tool prompts', async () => {
   const startRes = await fetch(`${apiBase}/api/audit/start`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({
       localRepoPath: repoDir,
       depth: 'deep',
@@ -226,7 +231,7 @@ test('4. Incremental PR/commit diff rescan hits >95% SHA cache and verifies fixe
 
   const rescanRes = await fetch(`${apiBase}/api/audit/${firstAuditId}/rescan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({ baseSha: baseCommitSha }),
   });
   assert.equal(rescanRes.status, 202);
@@ -255,7 +260,11 @@ test('5. Archive upload extracts valid zip and rejects zip-slip traversal', asyn
   const goodForm = new FormData();
   goodForm.append('depth', 'deep');
   goodForm.append('zipUpload', new Blob([new Uint8Array(goodBuf)], { type: 'application/zip' }), 'good.zip');
-  const goodRes = await fetch(`${apiBase}/api/audit/start`, { method: 'POST', body: goodForm });
+  const goodRes = await fetch(`${apiBase}/api/audit/start`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${authToken}` },
+    body: goodForm,
+  });
   assert.equal(goodRes.status, 202);
   const goodData = (await goodRes.json()) as { eventsUrl: string };
   const { report } = await readSseReport(goodData.eventsUrl);
@@ -270,14 +279,18 @@ test('5. Archive upload extracts valid zip and rejects zip-slip traversal', asyn
   const evilForm = new FormData();
   evilForm.append('depth', 'deep');
   evilForm.append('zipUpload', new Blob([new Uint8Array(evilBuf)], { type: 'application/zip' }), 'evil.zip');
-  const evilRes = await fetch(`${apiBase}/api/audit/start`, { method: 'POST', body: evilForm });
+  const evilRes = await fetch(`${apiBase}/api/audit/start`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${authToken}` },
+    body: evilForm,
+  });
   assert.equal(evilRes.status, 400);
 });
 
 test('6. Live Web Prober (Stage 3) detects headers, cookies, CORS, bundle secret & source map', async () => {
   const startRes = await fetch(`${apiBase}/api/audit/start`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({
       url: mockTargetUrl,
       ownershipToken: 'owner-proof-123',
@@ -299,7 +312,7 @@ test('6. Live Web Prober (Stage 3) detects headers, cookies, CORS, bundle secret
 test('7. Grounded chatbot cites real files and refuses unseen file claims', async () => {
   const okRes = await fetch(`${apiBase}/api/audit/${firstAuditId}/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({ question: 'Where is the Stripe webhook issue in payments.ts?' }),
   });
   assert.equal(okRes.status, 200);
@@ -310,7 +323,7 @@ test('7. Grounded chatbot cites real files and refuses unseen file claims', asyn
 
   const refuseRes = await fetch(`${apiBase}/api/audit/${firstAuditId}/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify({ question: 'Is src/secrets/nonexistent_vault.ts secure?' }),
   });
   assert.equal(refuseRes.status, 200);

@@ -4,13 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 
+export const SANDBOX_MAX_ZIP_BYTES = 25 * 1024 * 1024; // 25 MB uploaded zip cap
+export const SANDBOX_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB total uncompressed cap
+export const SANDBOX_MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024; // 2 MB single file cap
 export const SANDBOX_MAX_FILES = 3_000;
-export const SANDBOX_MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB
-export const SANDBOX_MAX_SINGLE_FILE_BYTES = 512 * 1024; // 500 KB
 export const SANDBOX_MAX_COMPRESSION_RATIO = 100;
 
 export class ArchiveSecurityError extends Error {
-  statusCode = 400;
+  public readonly statusCode = 400;
+  public readonly code = 'ARCHIVE_SECURITY_ERROR';
   constructor(message: string) {
     super(message);
     this.name = 'ArchiveSecurityError';
@@ -19,7 +21,7 @@ export class ArchiveSecurityError extends Error {
 
 export async function createEphemeralSandbox(prefix = 'codewhale-sandbox-'): Promise<string> {
   const dir = path.join(os.tmpdir(), `${prefix}${crypto.randomUUID()}`);
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
@@ -27,17 +29,19 @@ export async function cleanupSandbox(dir: string | null | undefined): Promise<vo
   if (!dir) return;
   const resolved = path.resolve(dir);
   const tmpRoot = path.resolve(os.tmpdir());
-  // Safety check: only delete paths inside OS tmpdir with our prefix
-  if (!resolved.startsWith(tmpRoot) || (!path.basename(resolved).startsWith('codewhale-') && !path.basename(resolved).startsWith('secondread-'))) {
+  // Only delete temp directories created under os.tmpdir() with our explicit prefix
+  if (
+    !resolved.startsWith(tmpRoot) ||
+    (!path.basename(resolved).startsWith('codewhale-') && !path.basename(resolved).startsWith('secondread-'))
+  ) {
     return;
   }
   await fs.rm(resolved, { recursive: true, force: true }).catch(() => undefined);
 }
 
 function sanitizeZipEntryPath(rawPath: string): string {
-  // Reject null bytes, drive letters, leading slashes, backslashes traversing up
   if (rawPath.includes('\0')) {
-    throw new ArchiveSecurityError(`Archive entry contains null byte: ${rawPath}`);
+    throw new ArchiveSecurityError('Archive entry contains null byte.');
   }
   const normalized = rawPath.replace(/\\/g, '/');
   if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
@@ -50,6 +54,75 @@ function sanitizeZipEntryPath(rawPath: string): string {
   return parts.filter((p) => p !== '' && p !== '.').join('/');
 }
 
+function assertSafeUnixAndDosAttributes(entry: JSZip.JSZipObject): void {
+  const unixMode = (entry as unknown as { unixPermissions?: number | null }).unixPermissions;
+  if (typeof unixMode === 'number' && unixMode !== 0) {
+    const fileType = unixMode & 0o170000;
+    // Allow regular files (0o100000) or unset file-type bits (0); block symlinks (0o120000), FIFOs (0o010000), devices, sockets
+    if (fileType !== 0 && fileType !== 0o100000) {
+      throw new ArchiveSecurityError(`Archive entry uses disallowed special file mode: ${entry.name}`);
+    }
+  }
+  const dosAttrs = (entry as unknown as { dosPermissions?: number | null }).dosPermissions;
+  // Windows/DOS FILE_ATTRIBUTE_REPARSE_POINT (0x0400) indicates symlink/junction
+  if (typeof dosAttrs === 'number' && (dosAttrs & 0x0400) !== 0) {
+    throw new ArchiveSecurityError(`Archive entry is a reparse-point/symlink: ${entry.name}`);
+  }
+}
+
+/** Streaming decompression enforcing single-file, total-uncompressed, and real 100:1 ratio caps without trusting zip headers. */
+async function readEntryStreamWithCaps(
+  entry: JSZip.JSZipObject,
+  compressedSize: number,
+  maxSingleBytes: number,
+  totalBytesSoFar: number,
+  maxTotalBytes: number,
+): Promise<Buffer> {
+  const stream = entry.nodeStream('nodebuffer');
+  const chunks: Buffer[] = [];
+  let entryBytes = 0;
+
+  return new Promise<Buffer>((resolve, reject) => {
+    let failed = false;
+    const abort = (err: Error) => {
+      if (failed) return;
+      failed = true;
+      (stream as unknown as { destroy?: () => void }).destroy?.();
+      reject(err);
+    };
+
+    stream.on('data', (chunk: Buffer) => {
+      entryBytes += chunk.length;
+      if (entryBytes > maxSingleBytes) {
+        abort(
+          new ArchiveSecurityError(
+            `Archive entry "${entry.name}" exceeds single-file cap (${Math.round(maxSingleBytes / 1024 / 1024)} MB).`,
+          ),
+        );
+        return;
+      }
+      if (totalBytesSoFar + entryBytes > maxTotalBytes) {
+        abort(
+          new ArchiveSecurityError(
+            `Archive exceeds total uncompressed cap (${Math.round(maxTotalBytes / 1024 / 1024)} MB).`,
+          ),
+        );
+        return;
+      }
+      if (entryBytes > 64 * 1024 && entryBytes / Math.max(1, compressedSize) > SANDBOX_MAX_COMPRESSION_RATIO) {
+        abort(new ArchiveSecurityError(`Archive compression ratio exceeds ${SANDBOX_MAX_COMPRESSION_RATIO}:1 in "${entry.name}".`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    stream.on('error', (err) => abort(new ArchiveSecurityError(err instanceof Error ? err.message : 'Zip stream failed.')));
+    stream.on('end', () => {
+      if (!failed) resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
 export interface ExtractResult {
   sandboxDir: string;
   extractedFiles: number;
@@ -58,15 +131,47 @@ export interface ExtractResult {
   rootLabel: string;
 }
 
-export async function extractZipSafely(
-  zipBuffer: Buffer,
-  options?: { maxFiles?: number; maxUncompressedBytes?: number },
+export async function safeExtractZip(
+  zipBufferOrPath: Buffer | string,
+  jobId: string = crypto.randomUUID(),
+  options?: {
+    maxZipBytes?: number;
+    maxFiles?: number;
+    maxSingleFileBytes?: number;
+    maxUncompressedBytes?: number;
+  },
 ): Promise<ExtractResult> {
+  const maxZipBytes = options?.maxZipBytes ?? SANDBOX_MAX_ZIP_BYTES;
   const maxFiles = options?.maxFiles ?? SANDBOX_MAX_FILES;
-  const maxBytes = options?.maxUncompressedBytes ?? SANDBOX_MAX_UNCOMPRESSED_BYTES;
+  const maxSingleBytes = options?.maxSingleFileBytes ?? SANDBOX_MAX_SINGLE_FILE_BYTES;
+  const maxTotalBytes = options?.maxUncompressedBytes ?? SANDBOX_MAX_UNCOMPRESSED_BYTES;
+
+  let zipBuffer: Buffer;
+  if (typeof zipBufferOrPath === 'string') {
+    const stat = await fs.stat(zipBufferOrPath);
+    if (stat.size > maxZipBytes) {
+      throw new ArchiveSecurityError(
+        `Uploaded zip archive exceeds ${Math.round(maxZipBytes / 1024 / 1024)} MB limit.`,
+      );
+    }
+    zipBuffer = await fs.readFile(zipBufferOrPath);
+  } else {
+    zipBuffer = zipBufferOrPath;
+  }
 
   if (zipBuffer.length === 0) {
     throw new ArchiveSecurityError('Uploaded zip archive is empty.');
+  }
+  if (zipBuffer.length > maxZipBytes) {
+    throw new ArchiveSecurityError(
+      `Uploaded zip archive exceeds ${Math.round(maxZipBytes / 1024 / 1024)} MB limit.`,
+    );
+  }
+
+  // Raw central-directory / header scan before JSZip normalizes traversal sequences like `../../`
+  const rawAscii = zipBuffer.toString('latin1');
+  if (/(?:\.\.[/\\]|[/\\]\.\.)/.test(rawAscii)) {
+    throw new ArchiveSecurityError('Archive entry attempts path traversal (zip-slip).');
   }
 
   let zip: JSZip;
@@ -76,17 +181,12 @@ export async function extractZipSafely(
     throw new ArchiveSecurityError('Invalid or corrupted zip archive.');
   }
 
-  // Raw central-directory scan for zip-slip entries (since JSZip normalizes `../../` away!)
-  const rawAscii = zipBuffer.toString('latin1');
-  if (/(?:\.\.[/\\]|[/\\]\.\.)/.test(rawAscii)) {
-    throw new ArchiveSecurityError('Archive entry attempts path traversal (zip-slip).');
-  }
-
-  const sandboxDir = await createEphemeralSandbox('codewhale-zip-');
-  const resolvedRoot = path.resolve(sandboxDir);
+  const safeJob = jobId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36) || crypto.randomUUID();
+  const destDir = path.join(os.tmpdir(), `codewhale-zip-${safeJob}-${crypto.randomUUID().slice(0, 8)}`);
+  await fs.mkdir(destDir, { recursive: true, mode: 0o700 });
+  const resolvedRoot = path.resolve(destDir);
 
   let extractedFiles = 0;
-  let skippedOversized = 0;
   let totalBytes = 0;
   const topSegments = new Set<string>();
 
@@ -95,17 +195,12 @@ export async function extractZipSafely(
     for (const entry of entries) {
       if (entry.dir) continue;
 
+      assertSafeUnixAndDosAttributes(entry);
       const safeRel = sanitizeZipEntryPath(entry.name);
       if (!safeRel) continue;
 
-      // Reject symlinks if unixExternalPermissions mark S_IFLNK (0o120000)
-      const unixMode = (entry as unknown as { unixPermissions?: number | null }).unixPermissions;
-      if (typeof unixMode === 'number' && (unixMode & 0o170000) === 0o120000) {
-        throw new ArchiveSecurityError(`Archive entry is a symlink (disallowed): ${entry.name}`);
-      }
-
       if (extractedFiles >= maxFiles) {
-        throw new ArchiveSecurityError(`Archive exceeds maximum file limit (${maxFiles}).`);
+        throw new ArchiveSecurityError(`Archive exceeds maximum file count (${maxFiles}).`);
       }
 
       const targetPath = path.resolve(resolvedRoot, safeRel);
@@ -113,33 +208,21 @@ export async function extractZipSafely(
         throw new ArchiveSecurityError(`Resolved path escapes sandbox: ${entry.name}`);
       }
 
-      // Check declared uncompressed size before decompressing when available
-      const dataMeta = (entry as unknown as { _data?: { uncompressedSize?: number; compressedSize?: number } })._data;
-      const declaredUncompressed = dataMeta?.uncompressedSize ?? 0;
-      const declaredCompressed = Math.max(1, dataMeta?.compressedSize ?? 1);
-      if (declaredUncompressed > 1024 * 1024 && declaredUncompressed / declaredCompressed > SANDBOX_MAX_COMPRESSION_RATIO) {
-        throw new ArchiveSecurityError(`Potential zip-bomb detected in entry: ${entry.name}`);
-      }
+      const dataMeta = (entry as unknown as { _data?: { compressedSize?: number } })._data;
+      const compressedSize = Math.max(1, dataMeta?.compressedSize ?? 1);
 
-      const content = await entry.async('nodebuffer');
-      if (content.length > SANDBOX_MAX_SINGLE_FILE_BYTES) {
-        skippedOversized++;
-        continue;
-      }
-
+      const content = await readEntryStreamWithCaps(
+        entry,
+        compressedSize,
+        maxSingleBytes,
+        totalBytes,
+        maxTotalBytes,
+      );
       totalBytes += content.length;
-      if (totalBytes > maxBytes) {
-        throw new ArchiveSecurityError(
-          `Archive exceeds maximum uncompressed quota (${Math.round(maxBytes / 1024 / 1024)} MB).`,
-        );
-      }
 
-      if (content.length > 64 * 1024 && content.length / declaredCompressed > SANDBOX_MAX_COMPRESSION_RATIO * 2) {
-        throw new ArchiveSecurityError(`Compression ratio limit exceeded in entry: ${entry.name}`);
-      }
-
-      await fs.mkdir(path.dirname(targetPath), { recursive: true });
-      await fs.writeFile(targetPath, content);
+      await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+      await fs.writeFile(targetPath, content, { mode: 0o600 });
+      await fs.chmod(targetPath, 0o600).catch(() => undefined);
       extractedFiles++;
 
       const firstSeg = safeRel.split('/')[0];
@@ -147,9 +230,36 @@ export async function extractZipSafely(
     }
 
     const rootLabel = topSegments.size === 1 ? [...topSegments][0] : 'Uploaded archive';
-    return { sandboxDir, extractedFiles, skippedOversized, totalBytes, rootLabel };
+    return {
+      sandboxDir: destDir,
+      extractedFiles,
+      skippedOversized: 0,
+      totalBytes,
+      rootLabel,
+    };
   } catch (err) {
-    await cleanupSandbox(sandboxDir);
+    await cleanupSandbox(destDir);
     throw err;
   }
+}
+
+/** Runs an operation over a safely extracted zip and guarantees cleanup inside `try / finally`. */
+export async function withSafeZipSandbox<T>(
+  zipBufferOrPath: Buffer | string,
+  jobId: string,
+  fn: (result: ExtractResult) => Promise<T>,
+): Promise<T> {
+  const result = await safeExtractZip(zipBufferOrPath, jobId);
+  try {
+    return await fn(result);
+  } finally {
+    await cleanupSandbox(result.sandboxDir);
+  }
+}
+
+export async function extractZipSafely(
+  zipBuffer: Buffer,
+  options?: { maxFiles?: number; maxUncompressedBytes?: number },
+): Promise<ExtractResult> {
+  return safeExtractZip(zipBuffer, crypto.randomUUID(), options);
 }

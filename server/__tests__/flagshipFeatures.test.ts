@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp, type CreatedAuditServer } from '../index.ts';
+import { signAuthJwt } from '../security/authz.ts';
 import type { AuditReport } from '../types.ts';
 
 let created: CreatedAuditServer;
@@ -12,9 +13,12 @@ let server: http.Server;
 let apiBase: string;
 let tempRoot: string;
 let repoDir: string;
+let kavinJwt = '';
 
 async function waitForComplete(eventsUrl: string): Promise<AuditReport> {
-  const res = await fetch(`${apiBase}${eventsUrl}`);
+  const res = await fetch(`${apiBase}${eventsUrl}`, {
+    headers: { Authorization: `Bearer ${kavinJwt}` },
+  });
   assert.equal(res.status, 200);
   const text = await res.text();
   const events = text
@@ -32,6 +36,7 @@ before(async () => {
   delete process.env.GOOGLE_API_KEY;
   delete process.env.OPENAI_API_KEY;
   delete process.env.NVIDIA_API_KEY;
+  kavinJwt = signAuthJwt({ sub: 'founder_kavin' });
 
   tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-flagship-'));
   repoDir = path.join(tempRoot, 'sample-saas');
@@ -156,7 +161,11 @@ let initialReport: AuditReport;
 test('1. Feature 1, 2, 3 & 5: Blast Radius, Merge Risk, AI Slop, Reachability, Semantic Stacks & Mermaid', async () => {
   const res = await fetch(`${apiBase}/api/audits`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem-flagship-1' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'idem-flagship-1',
+      Authorization: `Bearer ${kavinJwt}`,
+    },
     body: JSON.stringify({ localRepoPath: repoDir, depth: 'deep', mode: 'full' }),
   });
   assert.equal(res.status, 202);
@@ -218,7 +227,7 @@ test('2. Feature 4: "Dismiss & Learn" persists team memory & suppresses finding 
     `${apiBase}/api/audits/${initialReport.id}/findings/${encodeURIComponent(target.id)}/dismiss`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-user-id': 'founder_kavin' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${kavinJwt}` },
       body: JSON.stringify({ reason: 'Intentional fallback fixture for offline mode' }),
     },
   );
@@ -230,7 +239,11 @@ test('2. Feature 4: "Dismiss & Learn" persists team memory & suppresses finding 
   // Run a fresh full scan (skipCache: true) and confirm the dismissed finding stays suppressed!
   const nextRes = await fetch(`${apiBase}/api/audits`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem-flagship-2' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'idem-flagship-2',
+      Authorization: `Bearer ${kavinJwt}`,
+    },
     body: JSON.stringify({
       localRepoPath: repoDir,
       depth: 'deep',

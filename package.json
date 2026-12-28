@@ -10,7 +10,7 @@
     "dev:all": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "tsc --noEmit && vite build",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
-    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts",
+    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

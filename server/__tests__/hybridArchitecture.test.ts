@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createApp, type CreatedAuditServer } from '../index.ts';
+import { signAuthJwt } from '../security/authz.ts';
 import { PASS_A_VERSION, PASS_B_VERSION, PASS_C_VERSION } from '../stage4/hybridSchemas.ts';
 
 describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runtime Guardrails)', () => {
@@ -508,8 +509,10 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   });
 
-  async function waitDone(streamUrl: string) {
-    const res = await fetch(`${apiBase}${streamUrl}`);
+  async function waitDone(streamUrl: string, token: string) {
+    const res = await fetch(`${apiBase}${streamUrl}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     assert.equal(res.status, 200);
     const text = await res.text();
     const events = text
@@ -527,11 +530,12 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     primaryCalls = 0;
     nvidiaCalls = 0;
 
+    const freeJwt = signAuthJwt({ sub: 'free_founder_test' });
     const startRes = await fetch(`${apiBase}/api/audits`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-user-id': 'free_founder_test',
+        Authorization: `Bearer ${freeJwt}`,
       },
       body: JSON.stringify({
         localRepoPath: sampleRepoDir,
@@ -543,7 +547,7 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     });
     assert.equal(startRes.status, 202);
     const started = (await startRes.json()) as { stream_url: string };
-    const report = await waitDone(started.stream_url);
+    const report = await waitDone(started.stream_url, freeJwt);
 
     assert.equal(primaryCalls, 0, 'Free plan must make 0 primary LLM calls');
     assert.equal(nvidiaCalls, 0, 'Free plan must make 0 failover LLM calls');
@@ -562,11 +566,12 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     simulatePassBTruncationOnce = true; // Guardrail 1 trigger on Pass B
     simulatePrimaryQuotaExhausted = false;
 
+    const paidJwt = signAuthJwt({ sub: 'paid_founder_test' });
     const startRes = await fetch(`${apiBase}/api/audits`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-user-id': 'paid_founder_test',
+        Authorization: `Bearer ${paidJwt}`,
       },
       body: JSON.stringify({
         localRepoPath: sampleRepoDir,
@@ -579,7 +584,7 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     });
     assert.equal(startRes.status, 202);
     const started = (await startRes.json()) as { stream_url: string };
-    const report = await waitDone(started.stream_url);
+    const report = await waitDone(started.stream_url, paidJwt);
 
     // Cross-family routing: Pass A + B on primary, Pass C Judge on NVIDIA
     assert.ok(seenRoles.includes('primary:pass_a:temp=0'), 'Pass A should run at temperature 0.0');
@@ -615,11 +620,12 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     seenRoles.length = 0;
     simulatePrimaryQuotaExhausted = true;
 
+    const failoverJwt = signAuthJwt({ sub: 'failover_founder_test' });
     const startRes = await fetch(`${apiBase}/api/audits`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-user-id': 'failover_founder_test',
+        Authorization: `Bearer ${failoverJwt}`,
       },
       body: JSON.stringify({
         localRepoPath: sampleRepoDir,
@@ -633,7 +639,7 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
     });
     assert.equal(startRes.status, 202);
     const started = (await startRes.json()) as { stream_url: string };
-    const report = await waitDone(started.stream_url);
+    const report = await waitDone(started.stream_url, failoverJwt);
 
     assert.ok(primaryCalls >= 1, 'Should attempt primary first');
     assert.ok(nvidiaCalls >= 3, 'Should fail over all 3 passes (A, B, C) to NVIDIA NIM');

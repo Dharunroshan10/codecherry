@@ -369,6 +369,7 @@ export interface AuditEventPayload {
 
 export interface AuditReport {
   id: string;
+  userId?: string;
   repoId: string;
   commitSha: string;
   baseSha?: string | null;

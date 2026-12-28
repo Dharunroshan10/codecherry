@@ -1,3 +1,4 @@
+import { safeFetch } from '../security/ssrfGuard.ts';
 import { computeFindingFingerprint } from '../storage/diffEngine.ts';
 import type { AuditDatabase } from '../storage/database.ts';
 import type { ManifestFile, NormalizedFinding, SeverityLevel } from '../types.ts';
@@ -178,20 +179,21 @@ async function queryOsvBatch(
   let reachable = true;
   for (let i = 0; i < uncached.length; i += 80) {
     const batch = uncached.slice(i, i + 80);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch('https://api.osv.dev/v1/querybatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          queries: batch.map((d) => ({
-            package: { ecosystem: d.ecosystem, name: d.name },
-            version: d.version,
-          })),
-        }),
-      });
+      const { response: res } = await safeFetch(
+        'https://api.osv.dev/v1/querybatch',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            queries: batch.map((d) => ({
+              package: { ecosystem: d.ecosystem, name: d.name },
+              version: d.version,
+            })),
+          }),
+        },
+        { timeoutMs: 5000, maxRedirects: 2 },
+      );
       if (!res.ok) {
         reachable = false;
         break;
@@ -214,8 +216,6 @@ async function queryOsvBatch(
     } catch {
       reachable = false;
       break;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

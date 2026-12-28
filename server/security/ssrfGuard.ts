@@ -1,9 +1,16 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 export interface SsrfGuardOptions {
   allowLoopbackForTest?: boolean;
+  allowedPorts?: number[];
 }
+
+export const SSRF_TIMEOUT_MS = 8_000;
+export const SSRF_MAX_REDIRECTS = 3;
+export const SSRF_MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB hard streaming cap
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -13,15 +20,24 @@ const BLOCKED_HOSTNAMES = new Set([
   'instance-data',
 ]);
 
-function isPrivateIpv4(ip: string): boolean {
+export class SsrfError extends Error {
+  public readonly statusCode = 400;
+  public readonly code = 'SSRF_BLOCKED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'SsrfError';
+  }
+}
+
+export function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
     return true;
   }
   const [a, b] = parts;
   // 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10 (CGNAT), 127.0.0.0/8 (loopback),
-  // 169.254.0.0/16 (link-local & cloud metadata), 172.16.0.0/12, 192.168.0.0/16,
-  // 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 224.0.0.0/4+, 240.0.0.0/4
+  // 169.254.0.0/16 (link-local & cloud metadata), 172.16.0.0/12, 192.0.0.0/24,
+  // 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4+, 240.0.0.0/4
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
   if (a === 169 && b === 254) return true;
@@ -34,21 +50,44 @@ function isPrivateIpv4(ip: string): boolean {
 }
 
 function isLoopbackIp(ip: string): boolean {
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  const lower = ip.toLowerCase();
+  return (
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '0:0:0:0:0:0:0:1' ||
+    lower === '::ffff:127.0.0.1' ||
+    lower === '::ffff:7f00:1'
+  );
 }
 
-function isPrivateIpv6(ip: string): boolean {
+/** Extracts IPv4 from `::ffff:a.b.c.d` or normalized hex `::ffff:XXYY:ZZWW`. */
+function extractMappedIpv4(ip: string): string | null {
   const lower = ip.toLowerCase();
-  if (lower.startsWith('::ffff:')) {
-    const mapped = lower.slice(7);
-    if (net.isIPv4(mapped)) return isPrivateIpv4(mapped);
+  if (!lower.startsWith('::ffff:')) return null;
+  const rest = lower.slice(7);
+  if (net.isIPv4(rest)) return rest;
+  const hexMatch = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hexMatch) {
+    const hi = parseInt(hexMatch[1], 16);
+    const lo = parseInt(hexMatch[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
   }
-  if (lower === '::' || lower === '::1') return true;
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // fc00::/7 ULA
-  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
-    return true; // fe80::/10 link-local
+  return null;
+}
+
+export function isPrivateIpv6(ip: string): boolean {
+  const lower = ip.toLowerCase().split('%')[0]; // strip zone id
+  const mappedV4 = extractMappedIpv4(lower);
+  if (mappedV4) return isPrivateIpv4(mappedV4);
+  if (lower === '::' || lower === '0:0:0:0:0:0:0:0' || lower === '::1' || lower === '0:0:0:0:0:0:0:1') {
+    return true;
   }
-  if (lower.startsWith('ff')) return true; // multicast
+  const firstHextet = parseInt(lower.split(':')[0] || '0', 16);
+  if (!Number.isNaN(firstHextet)) {
+    if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  }
   return false;
 }
 
@@ -60,15 +99,30 @@ export function isBlockedIp(ip: string, options?: SsrfGuardOptions): boolean {
   return true;
 }
 
-export async function assertSafePublicUrl(
+export interface ValidatedExternalUrl {
+  url: URL;
+  pinnedIp: string;
+  pinnedFamily: 4 | 6;
+}
+
+function getAllowedPorts(options?: SsrfGuardOptions): Set<number> {
+  if (options?.allowedPorts?.length) return new Set(options.allowedPorts);
+  const envPorts = process.env.ALLOWED_EXTERNAL_PORTS
+    ?.split(',')
+    .map((p) => Number(p.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
+  return envPorts && envPorts.length > 0 ? new Set([80, 443, ...envPorts]) : new Set([80, 443]);
+}
+
+export async function assertSafeExternalUrl(
   rawUrl: string,
   options?: SsrfGuardOptions,
-): Promise<URL> {
+): Promise<ValidatedExternalUrl> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    throw new SsrfError(`Invalid URL: ${rawUrl}`);
+    throw new SsrfError('Invalid URL format.');
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -84,8 +138,18 @@ export async function assertSafePublicUrl(
     throw new SsrfError('URL hostname is empty.');
   }
 
-  const isLocalhostHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  if (!(options?.allowLoopbackForTest && isLocalhostHost)) {
+  const effectivePort = parsed.port
+    ? Number(parsed.port)
+    : parsed.protocol === 'https:'
+      ? 443
+      : 80;
+  const isLoopbackHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+  if (!(options?.allowLoopbackForTest && isLoopbackHost)) {
+    const allowedPorts = getAllowedPorts(options);
+    if (!allowedPorts.has(effectivePort)) {
+      throw new SsrfError(`Blocked non-standard outbound port: ${effectivePort}`);
+    }
     if (
       BLOCKED_HOSTNAMES.has(host) ||
       host.endsWith('.local') ||
@@ -96,15 +160,14 @@ export async function assertSafePublicUrl(
     }
   }
 
-  // Literal IP check
-  if (net.isIP(host) !== 0) {
+  const literalFamily = net.isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
     if (isBlockedIp(host, options)) {
       throw new SsrfError(`Blocked private/metadata IP address: ${host}`);
     }
-    return parsed;
+    return { url: parsed, pinnedIp: host, pinnedFamily: literalFamily };
   }
 
-  // Resolve DNS records before fetching to prevent DNS rebinding / private A/AAAA hits
   let records: Array<{ address: string; family: number }>;
   try {
     records = await dns.lookup(host, { all: true, verbatim: true });
@@ -118,19 +181,25 @@ export async function assertSafePublicUrl(
 
   for (const record of records) {
     if (isBlockedIp(record.address, options)) {
-      throw new SsrfError(`Blocked hostname "${host}" resolving to private/metadata IP (${record.address})`);
+      throw new SsrfError(`Blocked hostname "${host}" resolving to private/metadata IP.`);
     }
   }
 
-  return parsed;
+  const first = records[0];
+  return {
+    url: parsed,
+    pinnedIp: first.address,
+    pinnedFamily: first.family === 6 ? 6 : 4,
+  };
 }
 
-export class SsrfError extends Error {
-  statusCode = 400;
-  constructor(message: string) {
-    super(message);
-    this.name = 'SsrfError';
-  }
+/** Backward-compatible alias returning the validated URL. */
+export async function assertSafePublicUrl(
+  rawUrl: string,
+  options?: SsrfGuardOptions,
+): Promise<URL> {
+  const res = await assertSafeExternalUrl(rawUrl, options);
+  return res.url;
 }
 
 export interface SafeFetchResult {
@@ -139,49 +208,195 @@ export interface SafeFetchResult {
   redirectChain: string[];
 }
 
+function toHeaderRecord(headers?: RequestInit['headers']): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headers) return out;
+  if (typeof (headers as { forEach?: unknown }).forEach === 'function') {
+    (headers as Headers).forEach((v, k) => {
+      out[k] = v;
+    });
+  } else if (Array.isArray(headers)) {
+    for (const [k, v] of headers) out[k] = v;
+  } else {
+    for (const [k, v] of Object.entries(headers as Record<string, string | undefined>)) {
+      if (v !== undefined) out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+async function performPinnedHttpRequest(params: {
+  validated: ValidatedExternalUrl;
+  init: RequestInit;
+  timeoutMs: number;
+  maxBodyBytes: number;
+}): Promise<Response> {
+  const { url, pinnedIp, pinnedFamily } = params.validated;
+  const isHttps = url.protocol === 'https:';
+
+  // Pin the pre-validated IP directly on the socket lookup callback (prevents DNS rebinding)
+  const pinnedLookup = (
+    _hostname: string,
+    optsOrCb: unknown,
+    maybeCb?: (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void,
+  ) => {
+    const cb = typeof optsOrCb === 'function' ? (optsOrCb as typeof maybeCb)! : maybeCb!;
+    const wantsAll = typeof optsOrCb === 'object' && optsOrCb !== null && (optsOrCb as { all?: boolean }).all === true;
+    if (wantsAll) {
+      cb(null, [{ address: pinnedIp, family: pinnedFamily }]);
+    } else {
+      cb(null, pinnedIp, pinnedFamily);
+    }
+  };
+
+  const agent = isHttps
+    ? new https.Agent({ keepAlive: false, lookup: pinnedLookup as never })
+    : new http.Agent({ keepAlive: false, lookup: pinnedLookup as never });
+
+  let bodyBuf: Buffer | undefined;
+  if (typeof params.init.body === 'string') {
+    bodyBuf = Buffer.from(params.init.body, 'utf8');
+  } else if (Buffer.isBuffer(params.init.body)) {
+    bodyBuf = params.init.body;
+  } else if (params.init.body instanceof Uint8Array) {
+    bodyBuf = Buffer.from(params.init.body);
+  }
+
+  const headers: Record<string, string> = {
+    'User-Agent': 'CodeWhaleSecurityAuditor/1.0 (+defensive-posture-check)',
+    ...toHeaderRecord(params.init.headers),
+  };
+  if (bodyBuf && !headers['Content-Length'] && !headers['content-length']) {
+    headers['Content-Length'] = String(bodyBuf.length);
+  }
+
+  return new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      agent.destroy();
+      reject(err);
+    };
+
+    const req = (isHttps ? https : http).request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port ? Number(url.port) : isHttps ? 443 : 80,
+        path: `${url.pathname}${url.search}`,
+        method: params.init.method || 'GET',
+        headers,
+        agent,
+        servername: isHttps && net.isIP(url.hostname) === 0 ? url.hostname : undefined,
+        timeout: params.timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let received = 0;
+
+        res.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > params.maxBodyBytes) {
+            res.destroy();
+            req.destroy();
+            fail(new SsrfError(`Response body exceeded ${Math.round(params.maxBodyBytes / 1024 / 1024)}MB streaming cap.`));
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          agent.destroy();
+          const outHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) {
+              for (const item of v) outHeaders.append(k, item);
+            } else if (v !== undefined) {
+              outHeaders.set(k, v);
+            }
+          }
+          const raw = Buffer.concat(chunks);
+          const status = res.statusCode ?? 200;
+          const noBodyStatus = status === 204 || status === 205 || status === 304;
+          resolve(
+            new Response(noBodyStatus ? null : new Uint8Array(raw), {
+              status,
+              statusText: res.statusMessage ?? '',
+              headers: outHeaders,
+            }),
+          );
+        });
+
+        res.on('error', (err) => fail(err));
+      },
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      fail(new SsrfError(`Outbound request timed out after ${params.timeoutMs}ms.`));
+    });
+    req.on('error', (err) => fail(err));
+
+    if (params.init.signal) {
+      if (params.init.signal.aborted) {
+        req.destroy();
+        fail(new SsrfError('Outbound request aborted.'));
+        return;
+      }
+      params.init.signal.addEventListener(
+        'abort',
+        () => {
+          req.destroy();
+          fail(new SsrfError('Outbound request aborted.'));
+        },
+        { once: true },
+      );
+    }
+
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+
 export async function safeFetch(
   rawUrl: string,
   init: RequestInit = {},
-  options?: SsrfGuardOptions & { maxRedirects?: number; timeoutMs?: number },
+  options?: SsrfGuardOptions & { maxRedirects?: number; timeoutMs?: number; maxBodyBytes?: number },
 ): Promise<SafeFetchResult> {
-  const maxRedirects = options?.maxRedirects ?? 5;
-  const timeoutMs = options?.timeoutMs ?? 8000;
+  const maxRedirects = Math.min(SSRF_MAX_REDIRECTS, options?.maxRedirects ?? SSRF_MAX_REDIRECTS);
+  const timeoutMs = options?.timeoutMs ?? SSRF_TIMEOUT_MS;
+  const maxBodyBytes = options?.maxBodyBytes ?? SSRF_MAX_BODY_BYTES;
   const redirectChain: string[] = [];
   let currentUrl = rawUrl;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const safeUrl = await assertSafePublicUrl(currentUrl, options);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const validated = await assertSafeExternalUrl(currentUrl, options);
+    const response = await performPinnedHttpRequest({
+      validated,
+      init,
+      timeoutMs,
+      maxBodyBytes,
+    });
 
-    try {
-      const response = await fetch(safeUrl.toString(), {
-        ...init,
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'CodeWhaleSecurityAuditor/1.0 (+defensive-posture-check)',
-          ...(init.headers ?? {}),
-        },
-      });
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-          return { response, finalUrl: safeUrl.toString(), redirectChain };
-        }
-        const nextUrl = new URL(location, safeUrl).toString();
-        redirectChain.push(safeUrl.toString());
-        // Validate next hop before looping
-        await assertSafePublicUrl(nextUrl, options);
-        currentUrl = nextUrl;
-        continue;
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        return { response, finalUrl: validated.url.toString(), redirectChain };
       }
-
-      return { response, finalUrl: safeUrl.toString(), redirectChain };
-    } finally {
-      clearTimeout(timer);
+      if (hop === maxRedirects) {
+        throw new SsrfError(`Too many redirects (max ${maxRedirects}).`);
+      }
+      const nextUrl = new URL(location, validated.url).toString();
+      redirectChain.push(validated.url.toString());
+      await assertSafeExternalUrl(nextUrl, options);
+      currentUrl = nextUrl;
+      continue;
     }
+
+    return { response, finalUrl: validated.url.toString(), redirectChain };
   }
 
   throw new SsrfError(`Too many redirects (max ${maxRedirects}).`);

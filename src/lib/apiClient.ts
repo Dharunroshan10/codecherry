@@ -151,9 +151,30 @@ export async function checkEngineHealth(): Promise<EngineHealth | null> {
   }
 }
 
+let sessionPromise: Promise<void> | null = null;
+
+async function ensureAuthSession(): Promise<void> {
+  if (!sessionPromise) {
+    sessionPromise = fetch('/api/auth/session', {
+      method: 'POST',
+      credentials: 'include',
+    })
+      .then(() => undefined)
+      .catch(() => {
+        sessionPromise = null;
+      });
+  }
+  return sessionPromise;
+}
+
+async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  await ensureAuthSession();
+  return fetch(input, { ...init, credentials: 'include' });
+}
+
 export async function fetchPersistedAudits(): Promise<ServerAuditReport[]> {
   try {
-    const res = await fetch('/api/audits');
+    const res = await apiFetch('/api/audits');
     if (!res.ok) return [];
     const data = (await res.json()) as { audits?: ServerAuditReport[] };
     return (data.audits ?? []).filter(
@@ -167,7 +188,7 @@ export async function fetchPersistedAudits(): Promise<ServerAuditReport[]> {
 export async function startWorkspaceSelfAudit(
   depth: ScanDepth,
 ): Promise<{ auditId: string; eventsUrl: string }> {
-  const res = await fetch('/api/audits/workspace', {
+  const res = await apiFetch('/api/audits/workspace', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ depth }),
@@ -194,7 +215,7 @@ export async function dismissFindingApi(params: {
   findingId: string;
   reason: string;
 }): Promise<{ dismissed: DismissedRuleRecord; report: ServerAuditReport }> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/audits/${encodeURIComponent(params.auditId)}/findings/${encodeURIComponent(params.findingId)}/dismiss`,
     {
       method: 'POST',
@@ -216,14 +237,14 @@ export async function dismissFindingApi(params: {
 
 export async function fetchDismissedRules(repoId?: string): Promise<DismissedRuleRecord[]> {
   const qs = repoId ? `?repoId=${encodeURIComponent(repoId)}` : '';
-  const res = await fetch(`/api/dismissed-rules${qs}`);
+  const res = await apiFetch(`/api/dismissed-rules${qs}`);
   if (!res.ok) return [];
   const data = (await res.json()) as { rules?: DismissedRuleRecord[] };
   return data.rules ?? [];
 }
 
 export async function deleteDismissedRuleApi(ruleId: string): Promise<boolean> {
-  const res = await fetch(`/api/dismissed-rules/${encodeURIComponent(ruleId)}`, {
+  const res = await apiFetch(`/api/dismissed-rules/${encodeURIComponent(ruleId)}`, {
     method: 'DELETE',
   });
   return res.ok;
@@ -241,7 +262,7 @@ export async function startServerAuditJson(body: {
   sourceLabel?: string;
 }): Promise<{ auditId: string; eventsUrl: string; cacheHit?: boolean; report?: ServerAuditReport }> {
   const idemKey = `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const res = await fetch('/api/audits', {
+  const res = await apiFetch('/api/audits', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -291,7 +312,7 @@ export async function startServerAuditUpload(params: {
   }
 
   const idemKey = `idem-up-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const res = await fetch('/api/audits', {
+  const res = await apiFetch('/api/audits', {
     method: 'POST',
     headers: { 'Idempotency-Key': idemKey },
     body: form,
@@ -317,7 +338,7 @@ export async function startServerRescan(
   auditId: string,
   depth: ScanDepth,
 ): Promise<{ auditId: string; eventsUrl: string }> {
-  const res = await fetch(`/api/audits/${encodeURIComponent(auditId)}/rescan`, {
+  const res = await apiFetch(`/api/audits/${encodeURIComponent(auditId)}/rescan`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ depth }),
@@ -344,7 +365,7 @@ export function streamAuditEvents(
   onEvent: (event: AuditStreamEvent) => void,
 ): Promise<ServerAuditReport> {
   return new Promise((resolve, reject) => {
-    const es = new EventSource(eventsUrl);
+    const es = new EventSource(eventsUrl, { withCredentials: true });
     let settled = false;
 
     es.onmessage = (msg) => {
@@ -383,7 +404,7 @@ export async function askGroundedChat(
   grounded: boolean;
   unseenFilesRefused: string[];
 }> {
-  const res = await fetch(`/api/audits/${encodeURIComponent(auditId)}/chat`, {
+  const res = await apiFetch(`/api/audits/${encodeURIComponent(auditId)}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),

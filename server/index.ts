@@ -20,14 +20,23 @@ import { executeAuditPipeline } from './pipeline/auditPipeline.ts';
 import { MultiLaneAuditQueue } from './queue/multiLaneQueue.ts';
 import { HybridRpmTpmLimiter } from './queue/redisLimiter.ts';
 import {
-  ArchiveSecurityError,
+  SANDBOX_MAX_ZIP_BYTES,
   createEphemeralSandbox,
-  extractZipSafely,
+  safeExtractZip,
 } from './security/archiveSandbox.ts';
-import { safeLog, scrubSecrets } from './security/logScrubber.ts';
+import {
+  getRequestUser,
+  mintSessionCookie,
+  requireAuditOwner,
+  requireAuthMiddleware,
+} from './security/authz.ts';
+import { strictCorsMiddleware } from './security/cors.ts';
+import { requestIdMiddleware, unifiedErrorHandler } from './security/errorHandler.ts';
+import { securityHeadersMiddleware } from './security/headers.ts';
+import { safeLog } from './security/logScrubber.ts';
 import { createRateLimiter } from './security/rateLimiter.ts';
-import { assertSafePublicUrl, SsrfError } from './security/ssrfGuard.ts';
-import { resolveAuthUser, sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
+import { assertSafeExternalUrl } from './security/ssrfGuard.ts';
+import { sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
 import { LlmGateway } from './stage4/llmGateway.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
 import { AuditDatabase } from './storage/database.ts';
@@ -64,8 +73,8 @@ const BillingWebhookSchema = z.object({
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 40 * 1024 * 1024,
-    files: 2000,
+    fileSize: SANDBOX_MAX_ZIP_BYTES,
+    files: 3000,
   },
 });
 
@@ -82,6 +91,7 @@ export interface CreatedAuditServer {
 
 function makeInitialReport(params: {
   id: string;
+  userId?: string;
   repoId: string;
   commitSha: string;
   mode: AuditMode;
@@ -95,6 +105,7 @@ function makeInitialReport(params: {
   const now = new Date().toISOString();
   return {
     id: params.id,
+    userId: params.userId ?? '',
     repoId: params.repoId,
     commitSha: params.commitSha,
     baseSha: params.baseSha ?? null,
@@ -154,6 +165,11 @@ export function createApp(options?: {
   github?: Partial<GithubAppConfig>;
 }): CreatedAuditServer {
   const app = express();
+  app.disable('x-powered-by');
+  app.use(requestIdMiddleware);
+  app.use(securityHeadersMiddleware);
+  app.use(strictCorsMiddleware);
+
   const db = new AuditDatabase(options?.dbPath);
   const ledger = new ProductionLedger(db.db);
   const githubConfig = loadGithubAppConfig(options?.github);
@@ -173,7 +189,10 @@ export function createApp(options?: {
             job: req.prAudit,
             emit,
           })
-        : executeAuditPipeline(db, auditId, req, emit, { gateway: llmGatewayRef }),
+        : executeAuditPipeline(db, auditId, req, emit, {
+            gateway: llmGatewayRef,
+            userId: db.getReport(auditId)?.userId || undefined,
+          }),
     process.env.REDIS_URL?.trim() || undefined,
   );
   const limiter = new HybridRpmTpmLimiter({
@@ -193,7 +212,7 @@ export function createApp(options?: {
       config: githubConfig,
       store: githubStore,
       enqueuePrAudit: async (job) => {
-        const auditId = `audit-pr-${job.runId}`;
+        const auditId = crypto.randomUUID();
         const existingReport = db.getReport(auditId);
         const repoId = normalizeRepoId(`https://github.com/${job.repoFullName}`);
         const hasPriorSummary = githubStore.getLatestSummaryCommentId(job.repoFullName, job.prNumber) !== null;
@@ -206,6 +225,7 @@ export function createApp(options?: {
         if (!existingReport) {
           const report = makeInitialReport({
             id: auditId,
+            userId: `github:${job.installationId}`,
             repoId,
             commitSha: job.headSha,
             mode: 'diff',
@@ -269,7 +289,7 @@ export function createApp(options?: {
     });
   });
 
-  app.get('/api/health/queues', async (_req: Request, res: Response) => {
+  app.get('/api/health/queues', requireAuthMiddleware, async (_req: Request, res: Response) => {
     const qMetrics = await queue.getMetrics();
     const ledgerStats = ledger.getStats();
     const totalCacheLookups = ledgerStats.scanCacheHits + ledgerStats.scanCacheMisses;
@@ -291,46 +311,53 @@ export function createApp(options?: {
     });
   });
 
-  // ---- Credits & Account Inspection ----
-  app.get('/api/credits', (req: Request, res: Response) => {
-    const userId = resolveAuthUser(req);
+  // ---- Browser Anonymous Session Endpoint (HttpOnly signed JWT; disabled when REQUIRE_SUPABASE_JWT=true) ----
+  app.post('/api/auth/session', (req: Request, res: Response) => {
+    if (process.env.REQUIRE_SUPABASE_JWT === 'true') {
+      res.status(401).json({ error: 'Supabase JWT login is required.', code: 'UNAUTHORIZED' });
+      return;
+    }
+    const existingHeader = req.header('cookie') || '';
+    if (existingHeader.includes('codewhale_session=')) {
+      res.status(200).json({ ok: true, existing: true });
+      return;
+    }
+    const { userId } = mintSessionCookie(res);
+    res.status(201).json({ ok: true, userId });
+  });
+
+  // ---- Credits & Account Inspection (Strict server-side user identity) ----
+  app.get('/api/credits', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
     const account = ledger.ensureUserAccount(userId);
     const transactions = ledger.getTransactions(userId, 25);
     res.json({ account, transactions });
   });
 
-  // ---- Audit List & Detail ----
-  app.get('/api/audits', (_req: Request, res: Response) => {
-    res.json({ audits: db.listReports(30) });
+  // ---- Audit List & Detail (IDOR Protected) ----
+  app.get('/api/audits', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    res.json({ audits: db.listReportsForUser(userId, 30) });
   });
 
-  app.get('/api/audits/:id', (req: Request, res: Response) => {
-    const report = db.getReport(String(req.params.id));
-    if (!report) {
-      res.status(404).json({ error: 'Audit not found.' });
-      return;
-    }
+  app.get('/api/audits/:id', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const report = requireAuditOwner(db, String(req.params.id), userId);
     const meta = ledger.getAuditMeta(report.id);
     res.json({ ...report, meta });
   });
   // Backward-compatible singular alias
-  app.get('/api/audit/:id', (req: Request, res: Response) => {
-    const report = db.getReport(String(req.params.id));
-    if (!report) {
-      res.status(404).json({ error: 'Audit not found.' });
-      return;
-    }
+  app.get('/api/audit/:id', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const report = requireAuditOwner(db, String(req.params.id), userId);
     res.json(report);
   });
 
-  // ---- SSE Event Stream (canonical plural + singular alias) ----
+  // ---- SSE Event Stream (IDOR Protected) ----
   const handleEventsStream = (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
     const auditId = String(req.params.id);
-    const report = db.getReport(auditId);
-    if (!report) {
-      res.status(404).json({ error: 'Audit not found.' });
-      return;
-    }
+    const report = requireAuditOwner(db, auditId, userId);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -371,14 +398,16 @@ export function createApp(options?: {
       unsub();
     });
   };
-  app.get('/api/audits/:id/events', handleEventsStream);
-  app.get('/api/audit/:id/events', handleEventsStream);
+  app.get('/api/audits/:id/events', requireAuthMiddleware, handleEventsStream);
+  app.get('/api/audit/:id/events', requireAuthMiddleware, handleEventsStream);
 
   // ---- Start Audit (canonical POST /api/audits + legacy /api/audit/start) ----
-  const handleStartAudit = async (req: Request, res: Response) => {
+  const handleStartAudit = async (req: Request, res: Response, next: express.NextFunction) => {
     try {
-      const userId = resolveAuthUser(req);
-      const idemKey = req.header('idempotency-key')?.trim();
+      const userId = getRequestUser(req).id;
+      const rawIdemKey = req.header('idempotency-key')?.trim();
+      // Scope idempotency keys per user so another user can never replay someone else's audit_id
+      const idemKey = rawIdemKey ? `${userId}:${rawIdemKey}` : undefined;
 
       // Enforce Idempotency-Key when provided (and require it on strict POST /api/audits unless skipped in test/UI)
       if (idemKey) {
@@ -409,32 +438,33 @@ export function createApp(options?: {
 
       // SSRF validation before enqueueing or reserving credits
       if (body.url) {
-        await assertSafePublicUrl(body.url, { allowLoopbackForTest: options?.allowLoopbackForTest });
+        await assertSafeExternalUrl(body.url, { allowLoopbackForTest: options?.allowLoopbackForTest });
       }
       if (body.stagingUrl) {
-        await assertSafePublicUrl(body.stagingUrl, { allowLoopbackForTest: options?.allowLoopbackForTest });
+        await assertSafeExternalUrl(body.stagingUrl, { allowLoopbackForTest: options?.allowLoopbackForTest });
       }
 
       const account = ledger.ensureUserAccount(userId);
+      // Priority lane, planTier, and credits always come from the verified server DB account — never trust forged request fields
       const priorityLane: PriorityLane =
-        body.lane ??
-        (account.planTier === 'free' ? 'free_preview' : 'paid_audit');
-      const unlockLayer2 =
-        priorityLane === 'paid_audit' ||
-        priorityLane === 'paid_rescan' ||
-        account.planTier === 'paid' ||
-        account.planTier === 'pro';
+        body.lane === 'paid_rescan' && account.planTier !== 'free'
+          ? 'paid_rescan'
+          : body.lane === 'paid_audit' || account.planTier !== 'free'
+            ? 'paid_audit'
+            : 'free_preview';
+      const unlockLayer2 = account.planTier !== 'free' || priorityLane !== 'free_preview';
       const effectivePlanTier: 'free' | 'paid' | 'pro' =
         body.planTier === 'free'
           ? 'free'
           : unlockLayer2
-            ? (account.planTier === 'pro' || body.planTier === 'pro' ? 'pro' : 'paid')
+            ? (account.planTier === 'pro' ? 'pro' : 'paid')
             : 'free';
 
-      // Compute deterministic scan_cache key for $0 AI cost cache hits on JSON targets (scoped by planTier & targetTool!)
+      // Compute deterministic scan_cache key scoped per userId & planTier
       const cacheKey =
         !zipFile && rawFiles.length === 0
           ? ledger.computeScanCacheKey({
+              userId,
               repoUrl: body.repoUrl || null,
               localRepoPath: body.localRepoPath || null,
               gitRef: body.gitRef || null,
@@ -475,7 +505,7 @@ export function createApp(options?: {
         }
       }
 
-      const auditId = `audit-${crypto.randomUUID().slice(0, 12)}`;
+      const auditId = crypto.randomUUID();
 
       // Reserve credit inside atomic transaction (`BEGIN IMMEDIATE` ~ `FOR UPDATE`)
       const requiredCredits = priorityLane === 'free_preview' ? 0 : 1;
@@ -518,7 +548,7 @@ export function createApp(options?: {
       let sourceLabel = body.sourceLabel || 'Audit';
 
       if (zipFile) {
-        const extracted = await extractZipSafely(zipFile.buffer, {
+        const extracted = await safeExtractZip(zipFile.buffer, auditId, {
           maxFiles: body.maxFiles ?? 3000,
         });
         uploadedDir = extracted.sandboxDir;
@@ -593,6 +623,7 @@ export function createApp(options?: {
 
       const report = makeInitialReport({
         id: auditId,
+        userId,
         repoId,
         commitSha,
         mode,
@@ -664,32 +695,22 @@ export function createApp(options?: {
 
       res.status(202).json(responsePayload);
     } catch (err) {
-      if (err instanceof SsrfError || err instanceof ArchiveSecurityError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      const msg = scrubSecrets(err instanceof Error ? err.message : 'Failed to start audit.');
-      safeLog('error', msg);
-      res.status(500).json({ error: msg });
+      next(err);
     }
   };
 
   const multerFields = upload.fields([
     { name: 'zipUpload', maxCount: 1 },
-    { name: 'files', maxCount: 2000 },
+    { name: 'files', maxCount: 3000 },
   ]);
-  app.post('/api/audits', auditLimiter, multerFields, handleStartAudit);
-  app.post('/api/audit/start', auditLimiter, multerFields, handleStartAudit);
+  app.post('/api/audits', requireAuthMiddleware, auditLimiter, multerFields, handleStartAudit);
+  app.post('/api/audit/start', requireAuthMiddleware, auditLimiter, multerFields, handleStartAudit);
 
-  // ---- Incremental Rescan (paid_rescan priority weight = 1) ----
+  // ---- Incremental Rescan (IDOR Protected) ----
   const handleRescan = async (req: Request, res: Response) => {
-    const userId = resolveAuthUser(req);
+    const userId = getRequestUser(req).id;
     const parentId = String(req.params.id);
-    const prev = db.getReport(parentId);
-    if (!prev) {
-      res.status(404).json({ error: 'Previous audit not found.' });
-      return;
-    }
+    const prev = requireAuditOwner(db, parentId, userId);
     const savedPayload = db.getJobPayload(parentId) as AuditStartRequest | null;
     if (!savedPayload || (!savedPayload.repoUrl && !savedPayload.localRepoPath && !savedPayload.url)) {
       res.status(400).json({
@@ -698,7 +719,7 @@ export function createApp(options?: {
       return;
     }
 
-    const auditId = `audit-${crypto.randomUUID().slice(0, 12)}`;
+    const auditId = crypto.randomUUID();
     const nextReq: AuditStartRequest = {
       ...savedPayload,
       baseSha: req.body?.baseSha || prev.commitSha,
@@ -709,6 +730,7 @@ export function createApp(options?: {
 
     const report = makeInitialReport({
       id: auditId,
+      userId,
       repoId: prev.repoId,
       commitSha: `scan-${Date.now()}`,
       mode: nextReq.mode ?? 'diff',
@@ -750,22 +772,22 @@ export function createApp(options?: {
       reportUrl: `/api/audits/${auditId}`,
     });
   };
-  app.post('/api/audits/:id/rescan', auditLimiter, handleRescan);
-  app.post('/api/audit/:id/rescan', auditLimiter, handleRescan);
+  app.post('/api/audits/:id/rescan', requireAuthMiddleware, auditLimiter, handleRescan);
+  app.post('/api/audit/:id/rescan', requireAuthMiddleware, auditLimiter, handleRescan);
 
-  // ---- Grounded Chat (with credit consumption + automatic refund on error) ----
-  const handleChat = async (req: Request, res: Response) => {
-    const userId = resolveAuthUser(req);
+  // ---- Grounded Chat (IDOR Protected + Server-Side Credit Check) ----
+  const handleChat = async (req: Request, res: Response, next: express.NextFunction) => {
+    const userId = getRequestUser(req).id;
     const auditId = String(req.params.id);
+    requireAuditOwner(db, auditId, userId);
+
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (!question) {
       res.status(400).json({ error: 'Question is required.' });
       return;
     }
 
-    const charged = req.header('x-user-id')
-      ? ledger.consumeChatCredit(userId, auditId)
-      : true;
+    const charged = ledger.consumeChatCredit(userId, auditId);
     if (!charged) {
       res.status(402).json({ error: 'Insufficient chat credits. Top up credits to continue.' });
       return;
@@ -775,14 +797,12 @@ export function createApp(options?: {
       const response = await answerGroundedQuestion({ db, auditId, question });
       res.json(response);
     } catch (err) {
-      if (req.header('x-user-id')) {
-        ledger.refundChatCredit(userId, auditId, 'Automatic refund after chat failure');
-      }
-      res.status(500).json({ error: scrubSecrets(err instanceof Error ? err.message : 'Chat error') });
+      ledger.refundChatCredit(userId, auditId, 'Automatic refund after chat failure');
+      next(err);
     }
   };
-  app.post('/api/audits/:id/chat', chatLimiter, handleChat);
-  app.post('/api/audit/:id/chat', chatLimiter, handleChat);
+  app.post('/api/audits/:id/chat', requireAuthMiddleware, chatLimiter, handleChat);
+  app.post('/api/audit/:id/chat', requireAuthMiddleware, chatLimiter, handleChat);
 
   // ---- Idempotent Billing Webhook (HMAC-verified, external_payment_id unique) ----
   app.post('/api/webhooks/billing', async (req: Request & { rawBody?: string }, res: Response) => {
@@ -830,15 +850,17 @@ export function createApp(options?: {
     });
   });
 
-  // Operator DLQ inspection endpoint
-  app.get('/api/dlq', (_req: Request, res: Response) => {
+  // Operator DLQ inspection endpoint (authenticated)
+  app.get('/api/dlq', requireAuthMiddleware, (_req: Request, res: Response) => {
     res.json({ entries: ledger.listDlq(50) });
   });
 
-  // ---- Feature 4: "Dismiss & Learn" Team Memory Endpoints ----
-  app.post('/api/audits/:id/findings/:findingId/dismiss', (req: Request, res: Response) => {
-    const userId = resolveAuthUser(req);
+  // ---- Feature 4: "Dismiss & Learn" Team Memory Endpoints (IDOR Protected) ----
+  app.post('/api/audits/:id/findings/:findingId/dismiss', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
     const auditId = String(req.params.id);
+    requireAuditOwner(db, auditId, userId);
+
     const findingId = String(req.params.findingId);
     const reason =
       typeof req.body?.reason === 'string' && req.body.reason.trim().length > 0
@@ -862,26 +884,28 @@ export function createApp(options?: {
     });
   });
 
-  app.get('/api/dismissed-rules', (req: Request, res: Response) => {
+  app.get('/api/dismissed-rules', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
     const repoId = typeof req.query.repoId === 'string' ? req.query.repoId.trim() : undefined;
-    res.json({ rules: db.listDismissedRules(repoId || undefined) });
+    res.json({ rules: db.listDismissedRulesForUser(userId, repoId || undefined) });
   });
 
-  app.delete('/api/dismissed-rules/:id', (req: Request, res: Response) => {
-    const deleted = db.deleteDismissedRule(String(req.params.id));
+  app.delete('/api/dismissed-rules/:id', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const deleted = db.deleteDismissedRuleForUser(String(req.params.id), userId);
     res.json({ ok: deleted });
   });
 
-  // ---- Zero-Mock Live Workspace Self-Audit Endpoint ----
-  app.post('/api/audits/workspace', auditLimiter, async (req: Request, res: Response) => {
+  // ---- Zero-Mock Live Workspace Self-Audit Endpoint (Authenticated) ----
+  app.post('/api/audits/workspace', requireAuthMiddleware, auditLimiter, async (req: Request, res: Response, next: express.NextFunction) => {
     try {
-      const userId = resolveAuthUser(req);
+      const userId = getRequestUser(req).id;
       const depth: ScanDepth =
         req.body?.depth === 'fast' || req.body?.depth === 'quick' ? req.body.depth : 'deep';
       const workspaceRoot = process.cwd();
       const repoId = normalizeRepoId(workspaceRoot);
       const sourceLabel = `${path.basename(workspaceRoot)} (live workspace)`;
-      const auditId = `audit-${crypto.randomUUID().slice(0, 12)}`;
+      const auditId = crypto.randomUUID();
 
       // Copy workspace source files (excluding node_modules/dist/.git/.codewhale-data) into an isolated ephemeral sandbox
       const sandboxDir = await createEphemeralSandbox('codewhale-ws-');
@@ -906,6 +930,7 @@ export function createApp(options?: {
 
       const report = makeInitialReport({
         id: auditId,
+        userId,
         repoId,
         commitSha: `ws-${Date.now()}`,
         mode: 'full',
@@ -965,25 +990,26 @@ export function createApp(options?: {
         eventsUrl: `/api/audits/${auditId}/events`,
       });
     } catch (err) {
-      const msg = scrubSecrets(err instanceof Error ? err.message : 'Workspace audit failed.');
-      res.status(500).json({ error: msg });
+      next(err);
     }
   });
 
-  // ---- GitHub App PR Automation Inspection ----
-  app.get('/api/github/runs', (_req: Request, res: Response) => {
+  // ---- GitHub App PR Automation Inspection (Authenticated) ----
+  app.get('/api/github/runs', requireAuthMiddleware, (_req: Request, res: Response) => {
     res.json({
       configured: isGithubAppReady(githubConfig),
       runs: githubStore.listRuns(30),
     });
   });
 
-  app.get('/api/github/installations', (_req: Request, res: Response) => {
+  app.get('/api/github/installations', requireAuthMiddleware, (_req: Request, res: Response) => {
     res.json({
       configured: isGithubAppReady(githubConfig),
       installations: githubStore.listInstallations(50),
     });
   });
+
+  app.use(unifiedErrorHandler);
 
   return {
     app,

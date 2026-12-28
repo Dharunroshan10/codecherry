@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createEphemeralSandbox } from '../security/archiveSandbox.ts';
 import { scrubSecrets } from '../security/logScrubber.ts';
+import { assertSafeExternalUrl } from '../security/ssrfGuard.ts';
 import type { ChangedHunk } from '../types.ts';
 
 const execFileAsync = promisify(execFile);
@@ -25,27 +26,10 @@ export function normalizeRepoId(repoUrlOrPath: string): string {
   return base.toLowerCase() || 'local-repo';
 }
 
-export function validatePublicGitUrl(rawUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw new Error(`Invalid repository URL: ${scrubSecrets(rawUrl)}`);
-  }
+export async function validatePublicGitUrl(rawUrl: string): Promise<string> {
+  const { url: parsed } = await assertSafeExternalUrl(rawUrl);
   if (parsed.protocol !== 'https:') {
     throw new Error('Only https:// git repository URLs are allowed.');
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.startsWith('10.') ||
-    host.startsWith('192.168.') ||
-    host.startsWith('169.254.')
-  ) {
-    throw new Error(`Blocked internal git host: ${host}`);
   }
   // Strip any embedded credentials before cloning/logging
   parsed.username = '';
@@ -59,7 +43,7 @@ export async function clonePublicGitRepo(params: {
   baseSha?: string;
   timeoutMs?: number;
 }): Promise<GitWorkspaceInfo> {
-  const safeUrl = validatePublicGitUrl(params.repoUrl);
+  const safeUrl = await validatePublicGitUrl(params.repoUrl);
   const repoId = normalizeRepoId(safeUrl);
   const sandboxDir = await createEphemeralSandbox('codewhale-git-');
   const timeoutMs = params.timeoutMs ?? 60_000;

@@ -1,22 +1,10 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-
-export function resolveAuthUser(req: Request): string {
-  const headerUser = req.header('x-user-id')?.trim();
-  if (headerUser && /^[a-zA-Z0-9._:@-]{2,80}$/.test(headerUser)) {
-    return headerUser;
-  }
-  const auth = req.header('authorization')?.trim();
-  if (auth?.startsWith('Bearer ') && auth.length > 10) {
-    // Derive stable pseudonymous ID from bearer token hash without logging raw token
-    return `usr_${crypto.createHash('sha256').update(auth.slice(7)).digest('hex').slice(0, 16)}`;
-  }
-  return 'demo-founder';
-}
+import { safeFetch } from './ssrfGuard.ts';
 
 /**
  * Verifies Cloudflare Turnstile token when TURNSTILE_SECRET_KEY is configured.
- * In local development (secret unset), logs clearly and passes through unless REQUIRE_TURNSTILE=true.
+ * Fails closed when REQUIRE_TURNSTILE=true or in production when configured.
  */
 export async function verifyTurnstileToken(token: string | undefined, remoteIp?: string): Promise<boolean> {
   const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
@@ -31,20 +19,18 @@ export async function verifyTurnstileToken(token: string | undefined, remoteIp?:
     form.set('response', token);
     if (remoteIp) form.set('remoteip', remoteIp);
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    const { response: res } = await safeFetch(
+      'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+      {
         method: 'POST',
-        body: form,
-        signal: controller.signal,
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { success?: boolean };
-      return Boolean(data.success);
-    } finally {
-      clearTimeout(timer);
-    }
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      },
+      { maxRedirects: 1, timeoutMs: 5000 },
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { success?: boolean };
+    return Boolean(data.success);
   } catch {
     return false;
   }
@@ -53,16 +39,24 @@ export async function verifyTurnstileToken(token: string | undefined, remoteIp?:
 export function verifyBillingHmac(req: Request, rawBody: string): boolean {
   const secret = process.env.BILLING_WEBHOOK_SECRET?.trim() || '';
   if (!secret) {
-    // Require explicit signature secret in production
     return process.env.NODE_ENV !== 'production';
   }
-  const sigHeader = req.header('x-billing-signature') || req.header('stripe-signature') || '';
+  const sigHeader =
+    req.header('x-billing-signature') ||
+    req.header('stripe-signature') ||
+    req.header('x-razorpay-signature') ||
+    '';
   if (!sigHeader) return false;
 
   const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  const provided = sigHeader.replace(/^sha256=/i, '').trim();
-  if (provided.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(expected, 'utf8'));
+  // Handle both raw hex/sha256=... and Stripe `t=...,v1=...` format
+  let candidateSig = sigHeader.replace(/^sha256=/i, '').trim();
+  if (candidateSig.includes('v1=')) {
+    const m = candidateSig.match(/(?:^|,)v1=([a-f0-9]+)/i);
+    if (m) candidateSig = m[1];
+  }
+  if (candidateSig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(candidateSig, 'utf8'), Buffer.from(expected, 'utf8'));
 }
 
 export function sendSseEvent(res: Response, data: unknown): void {

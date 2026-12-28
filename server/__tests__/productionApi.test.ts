@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp, type CreatedAuditServer } from '../index.ts';
+import { signAuthJwt } from '../security/authz.ts';
 
 let created: CreatedAuditServer;
 let server: http.Server;
@@ -36,6 +37,8 @@ before(async () => {
     dbPath: path.join(tempRoot, 'prod-api.sqlite'),
     allowLoopbackForTest: true,
   });
+  aliceJwt = signAuthJwt({ sub: 'founder_alice' });
+  brokeJwt = signAuthJwt({ sub: 'broke_user' });
   server = created.app.listen(0, '127.0.0.1');
   await new Promise<void>((r) => server.once('listening', r));
   apiBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -52,8 +55,13 @@ after(async () => {
   await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
 });
 
+let aliceJwt = '';
+let brokeJwt = '';
+
 async function waitForSseComplete(eventsUrl: string) {
-  const res = await fetch(`${apiBase}${eventsUrl}`);
+  const res = await fetch(`${apiBase}${eventsUrl}`, {
+    headers: { Authorization: `Bearer ${aliceJwt}` },
+  });
   assert.equal(res.status, 200);
   const text = await res.text();
   const events = text
@@ -115,7 +123,7 @@ test('2. POST /api/audits enforces Idempotency-Key, reserves/consumes credits & 
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': idemKey,
-      'x-user-id': 'founder_alice',
+      Authorization: `Bearer ${aliceJwt}`,
     },
     body: JSON.stringify({ url: targetUrl, depth: 'deep', lane: 'paid_audit' }),
   });
@@ -135,7 +143,7 @@ test('2. POST /api/audits enforces Idempotency-Key, reserves/consumes credits & 
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': idemKey,
-      'x-user-id': 'founder_alice',
+      Authorization: `Bearer ${aliceJwt}`,
     },
     body: JSON.stringify({ url: targetUrl, depth: 'deep', lane: 'paid_audit' }),
   });
@@ -149,7 +157,7 @@ test('2. POST /api/audits enforces Idempotency-Key, reserves/consumes credits & 
   assert.ok(events.some((e) => e.stage === 'COMPLETED'));
 
   const credRes = await fetch(`${apiBase}/api/credits`, {
-    headers: { 'x-user-id': 'founder_alice' },
+    headers: { Authorization: `Bearer ${aliceJwt}` },
   });
   const cred = (await credRes.json()) as { account: { balance: number; reserved: number } };
   assert.equal(cred.account.balance, 4, 'Expected 1 credit deducted (5 -> 4)');
@@ -161,7 +169,7 @@ test('2. POST /api/audits enforces Idempotency-Key, reserves/consumes credits & 
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': 'idem-alice-url-2',
-      'x-user-id': 'founder_alice',
+      Authorization: `Bearer ${aliceJwt}`,
     },
     body: JSON.stringify({ url: targetUrl, depth: 'deep', lane: 'paid_audit' }),
   });
@@ -179,7 +187,7 @@ test('3. WAITING_FOR_CREDITS triggered on 0-balance paid audit & GET /api/health
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': 'idem-broke-1',
-      'x-user-id': 'broke_user',
+      Authorization: `Bearer ${brokeJwt}`,
     },
     body: JSON.stringify({ url: `${targetUrl}/fresh-uncached`, depth: 'deep', lane: 'paid_audit' }),
   });
@@ -187,7 +195,9 @@ test('3. WAITING_FOR_CREDITS triggered on 0-balance paid audit & GET /api/health
   const failBody = (await failRes.json()) as { status: string };
   assert.equal(failBody.status, 'WAITING_FOR_CREDITS');
 
-  const qHealthRes = await fetch(`${apiBase}/api/health/queues`);
+  const qHealthRes = await fetch(`${apiBase}/api/health/queues`, {
+    headers: { Authorization: `Bearer ${aliceJwt}` },
+  });
   assert.equal(qHealthRes.status, 200);
   const qHealth = (await qHealthRes.json()) as {
     queues: Record<string, { concurrency: number }>;
