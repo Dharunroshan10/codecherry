@@ -93,7 +93,7 @@ function createBetterAuth() {
     baseURL: process.env.BETTER_AUTH_URL?.trim() || undefined,
     trustedOrigins: getTrustedOrigins(),
     emailAndPassword: {
-      enabled: false,
+      enabled: true,
     },
     socialProviders:
       googleClientId && googleClientSecret

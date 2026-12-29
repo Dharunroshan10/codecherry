@@ -75,6 +75,44 @@ export async function signInWithGoogleBetterAuth(): Promise<void> {
   }
 }
 
+export async function signInWithEmailBetterAuth(
+  email: string,
+  password: string,
+): Promise<void> {
+  const res = await authClient.signIn.email({
+    email: email.trim(),
+    password,
+    callbackURL: '/',
+  });
+  if (res?.error) {
+    const err = res.error as { message?: string; statusText?: string; status?: number };
+    throw new Error(
+      err.message || err.statusText || (err.status ? `Login failed (HTTP ${err.status})` : 'Invalid email or password.'),
+    );
+  }
+}
+
+export async function signUpWithEmailBetterAuth(
+  name: string,
+  email: string,
+  password: string,
+): Promise<void> {
+  const cleanEmail = email.trim();
+  const displayName = name.trim() || cleanEmail.split('@')[0] || 'Founder';
+  const res = await authClient.signUp.email({
+    name: displayName,
+    email: cleanEmail,
+    password,
+    callbackURL: '/',
+  });
+  if (res?.error) {
+    const err = res.error as { message?: string; statusText?: string; status?: number };
+    throw new Error(
+      err.message || err.statusText || (err.status ? `Sign up failed (HTTP ${err.status})` : 'Unable to create account.'),
+    );
+  }
+}
+
 export async function signOutBetterAuth(): Promise<void> {
   try {
     await authClient.signOut();

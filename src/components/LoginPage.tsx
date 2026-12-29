@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { AlertCircle, Check, Copy } from 'lucide-react';
-import { BrandMark } from './BrandMark';
+import { useEffect, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertCircle, Check, Copy, KeyRound, Mail, User } from 'lucide-react';
 import {
   checkBetterAuthStatus,
+  signInWithEmailBetterAuth,
   signInWithGoogleBetterAuth,
+  signUpWithEmailBetterAuth,
 } from '../lib/authClient';
+import { BrandMark } from './BrandMark';
+import { LoginDotMorphCanvas } from './LoginDotMorphCanvas';
 
 interface LoginPageProps {
   onBack?: () => void;
@@ -16,11 +19,11 @@ interface LoginPageProps {
 function GoogleGlyph() {
   return (
     <svg
-      width="17"
-      height="17"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       aria-hidden="true"
-      className="login-google-btn__glyph"
+      className="login-social-btn__glyph"
     >
       <path
         fill="#EA4335"
@@ -42,11 +45,11 @@ function GoogleGlyph() {
   );
 }
 
-function SpinnerArc() {
+function SpinnerArc({ dark = false }: { dark?: boolean }) {
   return (
     <svg
-      width="17"
-      height="17"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
@@ -56,175 +59,17 @@ function SpinnerArc() {
         cx="12"
         cy="12"
         r="8.5"
-        stroke="rgba(255, 255, 255, 0.2)"
-        strokeWidth="2.1"
+        stroke={dark ? 'rgba(10, 10, 12, 0.22)' : 'rgba(255, 255, 255, 0.22)'}
+        strokeWidth="2.2"
       />
       <path
         d="M12 3.5a8.5 8.5 0 1 1-6.2 2.7"
-        stroke="rgba(235, 243, 255, 0.92)"
-        strokeWidth="2.1"
+        stroke={dark ? '#0a0a0c' : '#f5f6fa'}
+        strokeWidth="2.2"
         strokeLinecap="round"
       />
     </svg>
   );
-}
-
-/**
- * Animated 3D dot-matrix halftone wave & cobalt/cyan volumetric aurora
- * mirroring the lower-half atmospheric terrain of the reference UI.
- */
-function LoginAuroraWaveCanvas() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let rafId = 0;
-    let width = 0;
-    let height = 0;
-    let dpr = 1;
-    let pointerX = 0;
-    let pointerY = 0;
-    let smoothX = 0;
-    let smoothY = 0;
-
-    const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (width <= 0 || height <= 0) return;
-      pointerX = (e.clientX / width - 0.5) * 2;
-      pointerY = (e.clientY / height - 0.5) * 2;
-    };
-
-    resize();
-    window.addEventListener('resize', resize);
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-
-    const startTime = performance.now();
-
-    const drawFrame = (now: number) => {
-      const t = reducedMotion ? 1.8 : (now - startTime) * 0.00055;
-      smoothX += (pointerX - smoothX) * 0.04;
-      smoothY += (pointerY - smoothY) * 0.04;
-
-      ctx.clearRect(0, 0, width, height);
-
-      // 1. Volumetric cobalt & cyan-teal aurora clouds anchored to bottom half
-      const driftA = Math.sin(t * 0.9) * width * 0.05 + smoothX * 22;
-      const driftB = Math.cos(t * 0.72) * width * 0.05 - smoothX * 18;
-
-      const cobaltGlow = ctx.createRadialGradient(
-        width * 0.36 + driftA,
-        height * 0.92 + smoothY * 14,
-        10,
-        width * 0.36 + driftA,
-        height * 0.92,
-        Math.max(width, height) * 0.56,
-      );
-      cobaltGlow.addColorStop(0, 'rgba(30, 84, 188, 0.52)');
-      cobaltGlow.addColorStop(0.46, 'rgba(18, 56, 132, 0.25)');
-      cobaltGlow.addColorStop(1, 'rgba(2, 3, 6, 0)');
-      ctx.fillStyle = cobaltGlow;
-      ctx.fillRect(0, height * 0.22, width, height * 0.78);
-
-      const tealGlow = ctx.createRadialGradient(
-        width * 0.67 + driftB,
-        height * 0.95 - smoothY * 12,
-        10,
-        width * 0.67 + driftB,
-        height * 0.95,
-        Math.max(width, height) * 0.52,
-      );
-      tealGlow.addColorStop(0, 'rgba(54, 168, 168, 0.5)');
-      tealGlow.addColorStop(0.44, 'rgba(26, 108, 138, 0.26)');
-      tealGlow.addColorStop(1, 'rgba(2, 3, 6, 0)');
-      ctx.fillStyle = tealGlow;
-      ctx.fillRect(0, height * 0.25, width, height * 0.75);
-
-      // 2. 3D perspective undulating dot-matrix halftone terrain
-      const cols = width < 640 ? 96 : 158;
-      const rows = width < 640 ? 42 : 62;
-      const horizonY = height * 0.52;
-      const cameraDist = 2.55;
-
-      for (let r = 0; r < rows; r++) {
-        // v=0 far horizon, v=1 near bottom edge
-        const v = r / (rows - 1);
-        const z = (1 - v) * 2.35 + 0.35;
-        const persp = cameraDist / (cameraDist + z * 0.78);
-        const rowFade = Math.sin(Math.min(1, v * 1.25) * Math.PI * 0.5);
-
-        for (let c = 0; c < cols; c++) {
-          const u = (c / (cols - 1)) * 2 - 1; // -1 .. 1
-          const worldX = u * 1.85;
-
-          // Multi-octave organic wave height + ridge slope
-          const w1 = Math.sin(worldX * 2.35 + t * 1.45 - z * 1.7);
-          const w2 = Math.cos(worldX * 1.4 - z * 2.55 + t * 1.05);
-          const w3 = Math.sin((worldX + z) * 3.2 - t * 0.85) * 0.45;
-          const elevation = (w1 * 0.52 + w2 * 0.48 + w3 * 0.32) * (0.35 + v * 0.65);
-
-          // Crest highlight factor (0..1)
-          const crest = Math.max(0, Math.min(1, (elevation + 0.85) / 1.7));
-
-          const screenX =
-            width * 0.5 + (worldX * width * 0.68 + smoothX * 24) * persp;
-          const baseDepthY = horizonY + Math.pow(v, 1.22) * (height * 0.54);
-          const screenY = baseDepthY - elevation * 42 * persp + smoothY * 10 * v;
-
-          if (screenX < -10 || screenX > width + 10 || screenY < height * 0.42 || screenY > height + 10) {
-            continue;
-          }
-
-          // Edge vignette + vertical fade into pitch-black top
-          const edgeFade = Math.max(0, 1 - Math.pow(Math.abs(u) * 0.94, 2.6));
-          const crestBoost = Math.pow(crest, 1.85);
-          const alpha = rowFade * edgeFade * (0.045 + crestBoost * 0.5);
-          if (alpha < 0.02) continue;
-
-          // Color shifts from cobalt blue on left to sea-cyan on right crests
-          const mix = Math.max(0, Math.min(1, (u + 1) * 0.5 + crest * 0.18));
-          const red = Math.round(115 + mix * 55);
-          const green = Math.round(172 + mix * 64);
-          const blue = Math.round(255 - mix * 18);
-
-          const radius = (0.58 + crestBoost * 0.82) * (0.68 + v * 0.52);
-
-          ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(screenX, screenY, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      if (!reducedMotion) {
-        rafId = window.requestAnimationFrame(drawFrame);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(drawFrame);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('pointermove', onPointerMove);
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} className="login-page__canvas" aria-hidden="true" />;
 }
 
 export function LoginPage({
@@ -232,8 +77,12 @@ export function LoginPage({
   initialError = null,
   authInitializing = false,
 }: LoginPageProps) {
-  const [signingIn, setSigningIn] = useState(false);
-  const [btnHovered, setBtnHovered] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submittingEmail, setSubmittingEmail] = useState(false);
+  const [signingInGoogle, setSigningInGoogle] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
   const [copiedCallback, setCopiedCallback] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState<string>(() =>
@@ -250,31 +99,50 @@ export function LoginPage({
     });
   }, []);
 
-  async function handleGoogleLogin() {
-    if (signingIn || authInitializing) return;
+  async function handleEmailSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (submittingEmail || signingInGoogle || authInitializing) return;
+    if (!email.trim() || !password) {
+      setErrorMsg('Please enter your email and password.');
+      return;
+    }
+    if (authMode === 'signup' && password.length < 8) {
+      setErrorMsg('Password must be at least 8 characters.');
+      return;
+    }
+
     setErrorMsg(null);
-    setSigningIn(true);
+    setSubmittingEmail(true);
+    try {
+      if (authMode === 'signup') {
+        await signUpWithEmailBetterAuth(name, email, password);
+      } else {
+        await signInWithEmailBetterAuth(email, password);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Authentication failed. Please check your credentials.',
+      );
+    } finally {
+      setSubmittingEmail(false);
+    }
+  }
+
+  async function handleGoogleLogin() {
+    if (signingInGoogle || submittingEmail || authInitializing) return;
+    setErrorMsg(null);
+    setSigningInGoogle(true);
 
     try {
       await signInWithGoogleBetterAuth();
     } catch (err) {
-      setSigningIn(false);
+      setSigningInGoogle(false);
       setErrorMsg(
         err instanceof Error
           ? err.message
           : 'Unable to start Google authentication. Please try again.',
       );
     }
-  }
-
-  function handleBackClick() {
-    if (signingIn) {
-      setSigningIn(false);
-      setErrorMsg(null);
-      return;
-    }
-    setErrorMsg(null);
-    onBack?.();
   }
 
   async function handleCopyCallback() {
@@ -288,98 +156,204 @@ export function LoginPage({
     }
   }
 
-  const isBusy = signingIn || authInitializing;
+  const busy = submittingEmail || signingInGoogle;
 
   return (
-    <div className="login-page" role="main" aria-label="Sign in to CodeWhale">
-      <LoginAuroraWaveCanvas />
-      <div className="login-page__vignette" aria-hidden="true" />
-
+    <div className="login-shell" role="main" aria-label="Sign in to CodeWhale">
       <motion.div
-        className="login-page__content"
-        initial={{ opacity: 0, y: 14, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.48, ease: [0.2, 0.9, 0.24, 1] }}
+        className="login-frame"
+        initial={{ opacity: 0, scale: 0.985 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.42, ease: [0.2, 0.9, 0.24, 1] }}
       >
-        <motion.div
-          className="login-page__logo-wrap"
-          animate={{ y: [0, -4, 0] }}
-          transition={{ duration: 4.8, repeat: Infinity, ease: 'easeInOut' }}
-        >
-          <BrandMark
-            className="login-page__logo"
-            accent={btnHovered || isBusy ? 'blue' : null}
-          />
-        </motion.div>
+        {/* Left column: Minimalist monochrome auth form */}
+        <section className="login-left" aria-label="Account credentials">
+          <div className="login-form-wrap">
+            <div className="login-split__brand">
+              <BrandMark className="login-split__logo" />
+            </div>
 
-        <h1 className="login-page__title">Welcome to CodeWhale</h1>
-
-        <motion.div
-          className="login-card"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, delay: 0.08, ease: [0.2, 0.9, 0.24, 1] }}
-        >
-          <button
-            type="button"
-            className={`login-google-btn ${isBusy ? 'login-google-btn--busy' : ''}`}
-            onClick={() => void handleGoogleLogin()}
-            onMouseEnter={() => setBtnHovered(true)}
-            onMouseLeave={() => setBtnHovered(false)}
-            disabled={authInitializing}
-            aria-busy={isBusy}
-          >
-            {isBusy ? <SpinnerArc /> : <GoogleGlyph />}
-            <span>Continue with Google</span>
-          </button>
-
-          {(onBack || signingIn) && (
-            <button
-              type="button"
-              className="login-back-btn"
-              onClick={handleBackClick}
-            >
-              Back
-            </button>
-          )}
-
-          <AnimatePresence>
-            {errorMsg && (
-              <motion.div
-                className="login-alert"
-                role="alert"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2 }}
-              >
-                <div className="login-alert__row">
-                  <AlertCircle size={15} className="login-alert__icon" aria-hidden="true" />
-                  <p className="login-alert__text">{errorMsg}</p>
+            <form className="login-form" onSubmit={(e) => void handleEmailSubmit(e)} noValidate>
+              {authMode === 'signup' && (
+                <div className="login-field">
+                  <label className="login-field__label" htmlFor="cw-auth-name">
+                    Name
+                  </label>
+                  <div className="login-input-wrap">
+                    <User size={14} strokeWidth={1.6} className="login-input-wrap__icon" aria-hidden="true" />
+                    <input
+                      id="cw-auth-name"
+                      type="text"
+                      autoComplete="name"
+                      placeholder="Your name"
+                      className="login-input"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
                 </div>
-                {callbackUrl && errorMsg.includes('/api/auth/callback/google') && (
+              )}
+
+              <div className="login-field">
+                <label className="login-field__label" htmlFor="cw-auth-email">
+                  Email
+                </label>
+                <div className="login-input-wrap">
+                  <Mail size={14} strokeWidth={1.6} className="login-input-wrap__icon" aria-hidden="true" />
+                  <input
+                    id="cw-auth-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="hello@codewhale.app"
+                    className="login-input"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    disabled={busy}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="login-field">
+                <label className="login-field__label" htmlFor="cw-auth-password">
+                  Password
+                </label>
+                <div className="login-input-wrap">
+                  <KeyRound size={14} strokeWidth={1.6} className="login-input-wrap__icon" aria-hidden="true" />
+                  <input
+                    id="cw-auth-password"
+                    type="password"
+                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                    placeholder="Your password"
+                    className="login-input"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    disabled={busy}
+                    required
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="login-submit-btn"
+                disabled={busy}
+                aria-busy={submittingEmail}
+              >
+                {submittingEmail ? (
+                  <>
+                    <SpinnerArc dark />
+                    <span>{authMode === 'signup' ? 'Creating account...' : 'Logging in...'}</span>
+                  </>
+                ) : (
+                  <span>{authMode === 'signup' ? 'Sign up' : 'Login'}</span>
+                )}
+              </button>
+            </form>
+
+            <p className="login-switch">
+              {authMode === 'login' ? (
+                <>
+                  Don&apos;t have an account?{' '}
                   <button
                     type="button"
-                    className="login-alert__copy"
-                    onClick={() => void handleCopyCallback()}
+                    className="login-switch__link"
+                    onClick={() => {
+                      setAuthMode('signup');
+                      setErrorMsg(null);
+                    }}
                   >
-                    {copiedCallback ? (
-                      <>
-                        <Check size={12} aria-hidden="true" />
-                        <span>Copied callback URI</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={12} aria-hidden="true" />
-                        <span>Copy Google callback URI</span>
-                      </>
-                    )}
+                    Sign up
                   </button>
-                )}
-              </motion.div>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    className="login-switch__link"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setErrorMsg(null);
+                    }}
+                  >
+                    Login
+                  </button>
+                </>
+              )}
+            </p>
+
+            <div className="login-divider" aria-hidden="true">
+              <span className="login-divider__line" />
+              <span className="login-divider__text">or</span>
+              <span className="login-divider__line" />
+            </div>
+
+            <button
+              type="button"
+              className="login-social-btn"
+              onClick={() => void handleGoogleLogin()}
+              disabled={busy}
+              aria-busy={signingInGoogle}
+            >
+              {signingInGoogle ? <SpinnerArc /> : <GoogleGlyph />}
+              <span>Continue with Google</span>
+            </button>
+
+            <AnimatePresence>
+              {errorMsg && (
+                <motion.div
+                  className="login-alert"
+                  role="alert"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <div className="login-alert__row">
+                    <AlertCircle size={14} className="login-alert__icon" aria-hidden="true" />
+                    <p className="login-alert__text">{errorMsg}</p>
+                  </div>
+                  {callbackUrl && errorMsg.includes('/api/auth/callback/google') && (
+                    <button
+                      type="button"
+                      className="login-alert__copy"
+                      onClick={() => void handleCopyCallback()}
+                    >
+                      {copiedCallback ? (
+                        <>
+                          <Check size={12} aria-hidden="true" />
+                          <span>Copied callback URI</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={12} aria-hidden="true" />
+                          <span>Copy Google callback URI</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {onBack && (
+              <button
+                type="button"
+                className="login-back-btn"
+                onClick={onBack}
+              >
+                Continue to workspace
+              </button>
             )}
-          </AnimatePresence>
-        </motion.div>
+          </div>
+        </section>
+
+        {/* Right column: Animated 3-state dot-matrix morph (Dot-Line Network -> Whale -> Ocean) */}
+        <section className="login-right" aria-hidden="true">
+          <LoginDotMorphCanvas />
+        </section>
       </motion.div>
     </div>
   );
