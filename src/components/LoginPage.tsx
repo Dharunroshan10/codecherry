@@ -8,13 +8,106 @@ import {
   signUpWithEmailBetterAuth,
 } from '../lib/authClient';
 import { BrandMark } from './BrandMark';
-import { LoginDotMorphCanvas } from './LoginDotMorphCanvas';
+import { LOGIN_SCENE_COUNT, LoginDotMorphCanvas } from './LoginDotMorphCanvas';
 
 interface LoginPageProps {
   onBack?: () => void;
   initialError?: string | null;
   authInitializing?: boolean;
 }
+
+interface ShowcaseCodeLine {
+  kind: 'ctx' | 'del' | 'add' | 'meta';
+  ln: string;
+  text: string;
+}
+
+interface ShowcaseScene {
+  id: string;
+  chapter: string;
+  tag: string;
+  title: string;
+  subtitle: string;
+  file: string;
+  badge: string;
+  lines: ShowcaseCodeLine[];
+}
+
+const SCENE_DURATION_MS = 5600;
+
+const SHOWCASE_SCENES: ShowcaseScene[] = [
+  {
+    id: 'network',
+    chapter: 'Graph',
+    tag: '01 · AST Dependency Graph',
+    title: 'Map blast radius before you merge',
+    subtitle: 'Traces imports, routes, and database callers across every file automatically.',
+    file: 'server/orders.ts · 4 downstream routes',
+    badge: 'Merge Risk 84',
+    lines: [
+      { kind: 'meta', ln: 'AST', text: 'orders.ts → checkout.ts → stripe-webhook.ts → App.tsx' },
+      { kind: 'ctx', ln: '18', text: 'export async function getOrder(req, res) {' },
+      { kind: 'del', ln: '19', text: '- const row = await db.orders.find(req.params.id);' },
+      { kind: 'add', ln: '19', text: '+ const row = await db.orders.findOwned(id, req.user.id);' },
+    ],
+  },
+  {
+    id: 'whale',
+    chapter: 'Scorecard',
+    tag: '02 · CodeWhale Security Scorecard',
+    title: '0–100 score & ranked fix prompts',
+    subtitle: 'Catches leaked keys, SQLi, and open RLS rules — explained in plain English.',
+    file: 'api/users.ts · Critical · Est. fix $60',
+    badge: 'Score 58 → 98',
+    lines: [
+      { kind: 'del', ln: '42', text: '- return db.query(`SELECT * FROM users WHERE id = ${id}`);' },
+      { kind: 'add', ln: '42', text: '+ return db.query("SELECT * FROM users WHERE id = $1", [id]);' },
+      { kind: 'meta', ln: 'FIX', text: 'Copy prompt → Cursor · Lovable · Bolt · Replit' },
+    ],
+  },
+  {
+    id: 'thinker',
+    chapter: 'AI Logic',
+    tag: '03 · Deep AI Logic & IDOR Review',
+    title: 'Finds business flaws regex scanners miss',
+    subtitle: 'Gemini + NVIDIA failover verify auth ownership, billing idempotency, and race conditions.',
+    file: 'server/billing/checkout.ts · High',
+    badge: 'AI Verified',
+    lines: [
+      { kind: 'del', ln: '27', text: '- const amount = req.body.totalPriceCents;' },
+      { kind: 'add', ln: '27', text: '+ const item = await db.catalog.getPrice(req.body.itemId);' },
+      { kind: 'add', ln: '28', text: '+ const amount = item.unitAmountCents * qty;' },
+    ],
+  },
+  {
+    id: 'tree',
+    chapter: 'File Tree',
+    tag: '04 · Whole-Repo Structure & RLS',
+    title: 'Reads your entire folder tree & migrations',
+    subtitle: 'Understands your stack, entrypoints, and Supabase policies before suggesting a single edit.',
+    file: 'supabase/migrations/0003_rls.sql · Critical',
+    badge: 'RLS Locked',
+    lines: [
+      { kind: 'del', ln: '12', text: '- CREATE POLICY open_read ON customers USING (true);' },
+      { kind: 'add', ln: '12', text: '+ CREATE POLICY owner_read ON customers TO authenticated' },
+      { kind: 'add', ln: '13', text: '+   USING ((select auth.uid()) = user_id);' },
+    ],
+  },
+  {
+    id: 'ocean',
+    chapter: 'Live & PR',
+    tag: '05 · Live URL DAST & GitHub PR Checks',
+    title: 'Keep every deploy & pull request safe',
+    subtitle: 'Probes live security headers, CSP, cookies, and JS bundles — plus automated PR reviews.',
+    file: 'github/pr #48 · Check Run',
+    badge: '0 Critical',
+    lines: [
+      { kind: 'add', ln: 'CSP', text: '+ X-Frame-Options: DENY · X-Content-Type-Options: nosniff' },
+      { kind: 'add', ln: 'KEY', text: '+ 0 client secrets exposed across 14 JS chunks' },
+      { kind: 'meta', ln: 'PR', text: 'CodeWhale Bot posted 1 updated summary · Ready to merge' },
+    ],
+  },
+];
 
 function GoogleGlyph() {
   return (
@@ -88,6 +181,8 @@ export function LoginPage({
   const [callbackUrl, setCallbackUrl] = useState<string>(() =>
     typeof window !== 'undefined' ? `${window.location.origin}/api/auth/callback/google` : '',
   );
+  const [activeScene, setActiveScene] = useState(0);
+  const [cycleSeed, setCycleSeed] = useState(0);
 
   useEffect(() => {
     if (initialError) setErrorMsg(initialError);
@@ -98,6 +193,20 @@ export function LoginPage({
       if (status.callbackUrl) setCallbackUrl(status.callbackUrl);
     });
   }, []);
+
+  // Auto-advance through all 5 formations seamlessly like a generative product film
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => {
+      setActiveScene((prev) => (prev + 1) % LOGIN_SCENE_COUNT);
+    }, SCENE_DURATION_MS);
+    return () => window.clearInterval(timer);
+  }, [cycleSeed]);
+
+  function handleSelectScene(idx: number) {
+    setActiveScene(idx);
+    setCycleSeed((s) => s + 1);
+  }
 
   async function handleEmailSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -129,7 +238,7 @@ export function LoginPage({
   }
 
   async function handleGoogleLogin() {
-    if (signingInGoogle || submittingEmail || authInitializing) return;
+    if (signingInGoogle || submittingEmail) return;
     setErrorMsg(null);
     setSigningInGoogle(true);
 
@@ -157,43 +266,52 @@ export function LoginPage({
   }
 
   const busy = submittingEmail || signingInGoogle;
+  const currentScene = SHOWCASE_SCENES[activeScene] ?? SHOWCASE_SCENES[0];
 
   return (
     <div className="login-shell" role="main" aria-label="Sign in to CodeWhale">
-      <motion.div
-        className="login-frame"
-        initial={{ opacity: 0, scale: 0.985 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.42, ease: [0.2, 0.9, 0.24, 1] }}
-      >
-        {/* Left column: Minimalist monochrome auth form */}
+      <div className="login-frame">
+        {/* Left column: Full-height minimalist monochrome auth form */}
         <section className="login-left" aria-label="Account credentials">
-          <div className="login-form-wrap">
+          <motion.div
+            className="login-form-wrap"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: 'spring', bounce: 0, duration: 0.45 }}
+          >
             <div className="login-split__brand">
               <BrandMark className="login-split__logo" />
             </div>
 
             <form className="login-form" onSubmit={(e) => void handleEmailSubmit(e)} noValidate>
-              {authMode === 'signup' && (
-                <div className="login-field">
-                  <label className="login-field__label" htmlFor="cw-auth-name">
-                    Name
-                  </label>
-                  <div className="login-input-wrap">
-                    <User size={14} strokeWidth={1.6} className="login-input-wrap__icon" aria-hidden="true" />
-                    <input
-                      id="cw-auth-name"
-                      type="text"
-                      autoComplete="name"
-                      placeholder="Your name"
-                      className="login-input"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      disabled={busy}
-                    />
-                  </div>
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {authMode === 'signup' && (
+                  <motion.div
+                    className="login-field"
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ type: 'spring', bounce: 0, duration: 0.28 }}
+                  >
+                    <label className="login-field__label" htmlFor="cw-auth-name">
+                      Name
+                    </label>
+                    <div className="login-input-wrap">
+                      <User size={14} strokeWidth={1.6} className="login-input-wrap__icon" aria-hidden="true" />
+                      <input
+                        id="cw-auth-name"
+                        type="text"
+                        autoComplete="name"
+                        placeholder="Your name"
+                        className="login-input"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        disabled={busy}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <div className="login-field">
                 <label className="login-field__label" htmlFor="cw-auth-email">
@@ -309,7 +427,7 @@ export function LoginPage({
                   initial={{ opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.2 }}
+                  transition={{ type: 'spring', bounce: 0, duration: 0.24 }}
                 >
                   <div className="login-alert__row">
                     <AlertCircle size={14} className="login-alert__icon" aria-hidden="true" />
@@ -347,14 +465,92 @@ export function LoginPage({
                 Continue to workspace
               </button>
             )}
-          </div>
+          </motion.div>
         </section>
 
-        {/* Right column: Animated 3-state dot-matrix morph (Dot-Line Network -> Whale -> Ocean) */}
-        <section className="login-right" aria-hidden="true">
-          <LoginDotMorphCanvas />
+        {/* Right column: Full-height 5-formation spring morph canvas + live synchronized code-diff showcase */}
+        <section className="login-right" aria-label="CodeWhale live capabilities">
+          <LoginDotMorphCanvas activeScene={activeScene} />
+          <div className="login-right__vignette" aria-hidden="true" />
+
+          <div className="login-showcase">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentScene.id}
+                className="login-showcase__card"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ type: 'spring', bounce: 0, duration: 0.36 }}
+              >
+                <div className="login-showcase__head">
+                  <div className="login-showcase__titles">
+                    <span className="login-showcase__tag">{currentScene.tag}</span>
+                    <h2 className="login-showcase__title">{currentScene.title}</h2>
+                    <p className="login-showcase__sub">{currentScene.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="login-codebox" role="region" aria-label="Live code audit preview">
+                  <div className="login-codebox__bar">
+                    <span className="login-codebox__file">{currentScene.file}</span>
+                    <span className="login-codebox__badge">{currentScene.badge}</span>
+                  </div>
+                  <div className="login-codebox__body">
+                    {currentScene.lines.map((line, idx) => (
+                      <motion.div
+                        key={`${currentScene.id}-${idx}`}
+                        className={`login-codebox__line login-codebox__line--${line.kind}`}
+                        initial={{ opacity: 0, x: -4 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{
+                          type: 'spring',
+                          bounce: 0,
+                          duration: 0.28,
+                          delay: 0.05 + idx * 0.06,
+                        }}
+                      >
+                        <span className="login-codebox__ln">{line.ln}</span>
+                        <code className="login-codebox__code">{line.text}</code>
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            </AnimatePresence>
+
+            {/* Interruptible 5-chapter progress scrubber (click any chapter to spring-morph immediately) */}
+            <div className="login-chapters" role="tablist" aria-label="Feature formations">
+              {SHOWCASE_SCENES.map((scene, idx) => {
+                const isActive = idx === activeScene;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`login-chapter ${isActive ? 'login-chapter--active' : ''}`}
+                    onClick={() => handleSelectScene(idx)}
+                  >
+                    <span className="login-chapter__track" aria-hidden="true">
+                      {isActive && (
+                        <motion.span
+                          key={`${activeScene}-${cycleSeed}`}
+                          className="login-chapter__fill"
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{ duration: SCENE_DURATION_MS / 1000, ease: 'linear' }}
+                        />
+                      )}
+                    </span>
+                    <span className="login-chapter__label">{scene.chapter}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </section>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 
-const PARTICLE_COUNT = 1860;
-const PHASE_HOLD_SEC = 3.8;
-const PHASE_MORPH_SEC = 1.9;
-const PHASE_TOTAL_SEC = PHASE_HOLD_SEC + PHASE_MORPH_SEC;
-const CYCLE_SEC = PHASE_TOTAL_SEC * 3;
+export const LOGIN_SCENE_COUNT = 5;
+
+interface LoginDotMorphCanvasProps {
+  activeScene: number;
+}
+
+const PARTICLE_COUNT = 2200;
 
 interface Vec3 {
   x: number;
@@ -12,10 +14,11 @@ interface Vec3 {
   z: number;
 }
 
-interface WhalePoint {
-  x: number; // normalized -1..1
-  y: number; // normalized -1..1
-  b: number; // brightness 0.35..1
+interface GlyphPoint {
+  x: number;
+  y: number;
+  b: number;
+  ch?: string;
 }
 
 function seededRandom(seed: number): () => number {
@@ -26,18 +29,11 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
 /**
- * Generates deterministic 3D vertices and edges matching the stippled dot-node
- * & dotted-line constellation mesh from the reference artwork.
+ * Scene 0: 3D Dotted Constellation Network (dot clusters + dotted edges).
  */
 function buildNetworkGeometry(count: number) {
   const rand = seededRandom(4207);
-
-  // Outer faceted vertices + internal constellation hubs
   const nodes: Array<{ pos: Vec3; radius: number }> = [
     { pos: { x: -0.32, y: -0.78, z: 0.25 }, radius: 0.055 },
     { pos: { x: 0.36, y: -0.72, z: -0.22 }, radius: 0.052 },
@@ -49,7 +45,6 @@ function buildNetworkGeometry(count: number) {
     { pos: { x: 0.44, y: 0.86, z: 0.16 }, radius: 0.058 },
     { pos: { x: -0.24, y: 0.76, z: -0.38 }, radius: 0.048 },
     { pos: { x: 0.14, y: 0.64, z: 0.56 }, radius: 0.05 },
-    // Inner structural hubs
     { pos: { x: -0.48, y: -0.46, z: -0.48 }, radius: 0.046 },
     { pos: { x: 0.18, y: -0.34, z: 0.44 }, radius: 0.054 },
     { pos: { x: -0.14, y: -0.12, z: -0.18 }, radius: 0.058 },
@@ -60,7 +55,6 @@ function buildNetworkGeometry(count: number) {
     { pos: { x: -0.04, y: -0.48, z: -0.16 }, radius: 0.044 },
   ];
 
-  // Connect every node to its nearest neighbors to create the intricate dot-line lattice
   const edges: Array<[number, number]> = [];
   const edgeSet = new Set<string>();
   const addEdge = (a: number, b: number) => {
@@ -72,12 +66,10 @@ function buildNetworkGeometry(count: number) {
 
   for (let i = 0; i < nodes.length; i++) {
     const dists = nodes
-      .map((n, j) => {
-        const dx = nodes[i].pos.x - n.pos.x;
-        const dy = nodes[i].pos.y - n.pos.y;
-        const dz = nodes[i].pos.z - n.pos.z;
-        return { j, d: Math.hypot(dx, dy, dz) };
-      })
+      .map((n, j) => ({
+        j,
+        d: Math.hypot(nodes[i].pos.x - n.pos.x, nodes[i].pos.y - n.pos.y, nodes[i].pos.z - n.pos.z),
+      }))
       .filter((item) => item.j !== i)
       .sort((a, b) => a.d - b.d);
 
@@ -87,16 +79,13 @@ function buildNetworkGeometry(count: number) {
   }
 
   const pts: Array<{ pos: Vec3; b: number; isNode: boolean }> = [];
-  const nodeBudget = Math.floor(count * 0.38);
+  const nodeBudget = Math.floor(count * 0.36);
   const edgeBudget = count - nodeBudget;
 
-  // 1. Stippled dot-cluster spheres at each vertex node
   for (let i = 0; i < nodeBudget; i++) {
     const node = nodes[i % nodes.length];
-    const u = rand();
-    const v = rand();
-    const theta = u * Math.PI * 2;
-    const phi = Math.acos(2 * v - 1);
+    const theta = rand() * Math.PI * 2;
+    const phi = Math.acos(2 * rand() - 1);
     const r = node.radius * Math.cbrt(rand());
     pts.push({
       pos: {
@@ -104,18 +93,16 @@ function buildNetworkGeometry(count: number) {
         y: node.pos.y + r * Math.sin(phi) * Math.sin(theta),
         z: node.pos.z + r * Math.cos(phi),
       },
-      b: 0.72 + rand() * 0.28,
+      b: 0.74 + rand() * 0.26,
       isNode: true,
     });
   }
 
-  // 2. Crisp dotted lines connecting nodes
   for (let i = 0; i < edgeBudget; i++) {
     const [aIdx, bIdx] = edges[i % edges.length];
     const a = nodes[aIdx].pos;
     const b = nodes[bIdx].pos;
-    // Slight discrete stepping along each edge so lines read as rhythmic dot-dot-dot
-    const steps = 22;
+    const steps = 24;
     const tRaw = (Math.floor(rand() * steps) + 0.5) / steps;
     const jitter = 0.011;
     pts.push({
@@ -133,55 +120,42 @@ function buildNetworkGeometry(count: number) {
 }
 
 /**
- * Fallback mathematical whale silhouette used briefly before `/codewhale-mark.png` decodes.
+ * Scene 1: Fallback whale silhouette until `/codewhale-mark.png` decodes.
  */
-function buildFallbackWhalePoints(count: number): WhalePoint[] {
+function buildFallbackWhalePoints(count: number): GlyphPoint[] {
   const rand = seededRandom(991);
-  const pts: WhalePoint[] = [];
+  const pts: GlyphPoint[] = [];
   let guard = 0;
 
   while (pts.length < count && guard < count * 30) {
     guard++;
     const x = (rand() * 2 - 1) * 0.92;
     const y = (rand() * 2 - 1) * 0.62;
-
-    // Body ellipse (left-heavy whale head tapering right)
     const bodyDx = (x + 0.14) / 0.62;
     const bodyDy = (y - 0.05) / 0.28;
     const inBody = bodyDx * bodyDx + bodyDy * bodyDy <= 1 && y > -0.22;
-
-    // Tail stock & raised fluke on right
     const inTailStock = x >= 0.35 && x <= 0.66 && Math.abs(y - (0.04 - (x - 0.35) * 0.75)) < 0.09;
     const inFlukeLeft = x >= 0.42 && x <= 0.62 && y >= -0.44 && y <= -0.18 && Math.abs((x - 0.52) * 1.4 + (y + 0.3)) < 0.15;
     const inFlukeRight = x >= 0.58 && x <= 0.84 && y >= -0.42 && y <= -0.18 && Math.abs((x - 0.71) * 1.1 - (y + 0.3)) < 0.14;
-    // Lower pectoral fin
     const inFin = x >= -0.12 && x <= 0.16 && y >= 0.22 && y <= 0.48 && Math.abs((x - 0.02) - (y - 0.24) * 0.45) < 0.09;
 
     if (inBody || inTailStock || inFlukeLeft || inFlukeRight || inFin) {
-      // Snap to subtle pixel grid
-      const gx = Math.round(x * 36) / 36;
-      const gy = Math.round(y * 36) / 36;
-      pts.push({ x: gx, y: gy, b: 0.68 + rand() * 0.32 });
+      pts.push({ x: Math.round(x * 38) / 38, y: Math.round(y * 38) / 38, b: 0.68 + rand() * 0.32 });
     }
   }
-
   while (pts.length < count) {
     pts.push(pts[pts.length % Math.max(1, pts.length)] ?? { x: 0, y: 0, b: 0.8 });
   }
   return pts;
 }
 
-/**
- * Samples the actual `/codewhale-mark.png` logo pixels on a crisp dot-matrix grid
- * so the morphing dots assemble into our EXACT CodeWhale logo silhouette.
- */
-function sampleCodeWhaleLogo(count: number, onReady: (pts: WhalePoint[]) => void) {
+function sampleCodeWhaleLogo(count: number, onReady: (pts: GlyphPoint[]) => void) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => {
     const off = document.createElement('canvas');
-    const w = 160;
-    const h = Math.max(60, Math.round((img.height / Math.max(1, img.width)) * w));
+    const w = 168;
+    const h = Math.max(64, Math.round((img.height / Math.max(1, img.width)) * w));
     off.width = w;
     off.height = h;
     const ctx = off.getContext('2d');
@@ -191,7 +165,7 @@ function sampleCodeWhaleLogo(count: number, onReady: (pts: WhalePoint[]) => void
     ctx.drawImage(img, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
 
-    const raw: WhalePoint[] = [];
+    const raw: GlyphPoint[] = [];
     const step = 2;
     let minX = w;
     let maxX = 0;
@@ -201,12 +175,8 @@ function sampleCodeWhaleLogo(count: number, onReady: (pts: WhalePoint[]) => void
     for (let y = 0; y < h; y += step) {
       for (let x = 0; x < w; x += step) {
         const idx = (y * w + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        const a = data[idx + 3];
-        const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-        if (a > 45 && luma > 0.22) {
+        const luma = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+        if (data[idx + 3] > 45 && luma > 0.22) {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -218,40 +188,234 @@ function sampleCodeWhaleLogo(count: number, onReady: (pts: WhalePoint[]) => void
 
     if (raw.length < 40) return;
 
-    const spanX = Math.max(1, maxX - minX);
-    const spanY = Math.max(1, maxY - minY);
-    const scale = Math.max(spanX, spanY) * 0.56;
+    const scale = Math.max(Math.max(1, maxX - minX), Math.max(1, maxY - minY)) * 0.56;
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
-
-    const normalized = raw.map((p) => ({
-      x: (p.x - cx) / scale,
-      y: (p.y - cy) / scale,
-      b: p.b,
-    }));
+    const normalized = raw.map((p) => ({ x: (p.x - cx) / scale, y: (p.y - cy) / scale, b: p.b }));
 
     const rand = seededRandom(2026);
-    const sampled: WhalePoint[] = [];
+    const sampled: GlyphPoint[] = [];
     for (let i = 0; i < count; i++) {
       const src = normalized[i % normalized.length];
-      // Tiny sub-grid spread when count > raw.length so dots stay crisp and even
-      const jitter = i >= normalized.length ? 0.012 : 0;
+      const jitter = i >= normalized.length ? 0.011 : 0;
       sampled.push({
         x: src.x + (rand() - 0.5) * jitter,
         y: src.y + (rand() - 0.5) * jitter,
         b: src.b,
       });
     }
-
-    // Sort slightly by x so morph sweep flows smoothly left-to-right
     sampled.sort((a, b) => a.x - b.x + (a.y - b.y) * 0.2);
     onReady(sampled);
   };
   img.src = '/codewhale-mark.png';
 }
 
-export function LoginDotMorphCanvas() {
+/**
+ * Scene 2: ASCII Thinker silhouette + subtle starfield (matching uploaded Thinker reference).
+ */
+const THINKER_ASCII = [
+  '                .sTHsN.                 ',
+  '              .sTHINKTHIN.              ',
+  '             HINKTHINKTHIb              ',
+  '            .KTHINKTP**KD`D.   ...      ',
+  '          .*:""` .sKs..:KTHINKTHINKTs.  ',
+  '                   **"H`NKTHINKTHINKTHI.',
+  '               b."ssNY  `:"THINKTHINKTH ',
+  '              .s`::.  `   .ANKTHINKTHINYA',
+  '             :YKTHIP:      INK:HINKTY.*. ',
+  '             `:INKP `       `"`jKTHI.. " ',
+  '              `*HIl          .HINKTH`,,, ',
+  '               ::HA`         dKTHIP`` *:.',
+  '               KYHb          HINKTH   ,-:',
+  '               I`KT          :THINY   `,:',
+  '               ` INb  ..sTHINKTl      .`.',
+  '                 ..HsNKTHINKTssNY  :ss*`:',
+  '              ..sTHINKP***"""""`   -":sHINKT:',
+  '          .sHINLAHC"` .`         :KTHINKTHIP`',
+  '        .THINKTHINP"HINKTHINs.    "****` .s:',
+  '      dHINKTH``K:H.``THIP""""""" `       `""',
+  '      *::.    `  ""     `sI:"`           `" ',
+  '                          sIN.      ......sssssKTs.',
+  '                          `s:`Y. "YNKTH*NPTH:.KT""`',
+  '                            `.   ` `r-.s:I"sT:- *""',
+  '                                     .`-s7s.: `""` ',
+  '                                     .:, "":.  *.` ',
+  '                                     "` .s."``."`  ',
+  '                                        `s*-`;.*.  ',
+  '                                         :-..:`"`  ',
+  '                                  :.  `K:.sN.... ; ',
+  '                               .. .db..`INKTHIs:*` ',
+  '                       .:       .THIPKTPJNKTHI"ss-`NK`',
+  '                       dl   sdINKTHP,KTHINKTbs-,Tr.`',
+  '                      SI. sINKTHIN`dHINKTHINP.7.vr..',
+  '                    s.dTHs:.THY*ssHINKTHIslT-.N;s.`s.',
+  '                    sTYdNKPHsNPTH:NKTHINKTHIlKTs:NKs`INb.',
+  '                  s:IP*I*7NKTHINKTHINKTHINK`sINKA  ,"-**`',
+  '                  `- l*; -*NsT.`*KTHINKTHINK:Hs-**:s`-.` ',
+  '                    *  --sI-..`.  `-YNKTHIbds*"s*`"  `   ',
+  '                        .s"**""`-s-THINs""`` `           ',
+];
+
+function buildThinkerPoints(count: number): GlyphPoint[] {
+  const rand = seededRandom(7701);
+  const glyphPts: GlyphPoint[] = [];
+  const rows = THINKER_ASCII.length;
+  const maxCols = Math.max(...THINKER_ASCII.map((r) => r.length));
+
+  for (let r = 0; r < rows; r++) {
+    const line = THINKER_ASCII[r];
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      if (ch === ' ') continue;
+      const nx = ((c / maxCols) * 2 - 1) * 0.92;
+      const ny = ((r / rows) * 2 - 1) * 0.88;
+      const isHeavy = /[A-Z0-9#*]/.test(ch);
+      glyphPts.push({
+        x: nx,
+        y: ny,
+        b: isHeavy ? 0.94 : 0.62,
+        ch,
+      });
+    }
+  }
+
+  const pts: GlyphPoint[] = [];
+  // 88% form the crisp ASCII Thinker silhouette; 12% form the sparse ambient starfield
+  const figureBudget = Math.floor(count * 0.88);
+  for (let i = 0; i < figureBudget; i++) {
+    const src = glyphPts[i % glyphPts.length];
+    const jitter = i >= glyphPts.length ? 0.008 : 0;
+    pts.push({
+      x: src.x + (rand() - 0.5) * jitter,
+      y: src.y + (rand() - 0.5) * jitter,
+      b: src.b,
+      ch: src.ch,
+    });
+  }
+  for (let i = figureBudget; i < count; i++) {
+    pts.push({
+      x: (rand() * 2 - 1) * 1.35,
+      y: (rand() * 2 - 1) * 1.05,
+      b: 0.28 + rand() * 0.55,
+      ch: '.',
+    });
+  }
+
+  return pts;
+}
+
+/**
+ * Scene 3: Stippled Organic Tree (gnarled trunk, branching boughs, dense foliage canopy + ground scatter)
+ * matching the uploaded stippled tree reference.
+ */
+function buildTreePoints(count: number): GlyphPoint[] {
+  const rand = seededRandom(5519);
+  const pts: GlyphPoint[] = [];
+
+  // Helper: sample points along a tapered curved branch segment
+  const sampleSegment = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    w0: number,
+    w1: number,
+    n: number,
+    brightness: number,
+  ) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.max(0.001, Math.hypot(dx, dy));
+    const nx = -dy / len;
+    const ny = dx / len;
+    for (let i = 0; i < n; i++) {
+      const t = rand();
+      const w = w0 + (w1 - w0) * t;
+      // Concentrate slightly more dots along bark edges for dramatic chiaroscuro highlight
+      const edgeBias = (rand() < 0.55 ? (rand() < 0.5 ? -1 : 1) * (0.65 + rand() * 0.35) : (rand() * 2 - 1) * 0.7);
+      const offset = edgeBias * w;
+      const curve = Math.sin(t * Math.PI) * 0.025;
+      pts.push({
+        x: x0 + dx * t + nx * (offset + curve),
+        y: y0 + dy * t + ny * (offset + curve),
+        b: brightness * (0.6 + Math.abs(edgeBias) * 0.4),
+      });
+    }
+  };
+
+  // 1. Gnarled main trunk + roots
+  sampleSegment(-0.02, 0.58, 0.03, 0.16, 0.115, 0.068, 260, 0.92);
+  sampleSegment(-0.05, 0.58, -0.22, 0.63, 0.05, 0.015, 55, 0.82);
+  sampleSegment(0.04, 0.58, 0.22, 0.62, 0.05, 0.015, 55, 0.82);
+
+  // 2. Primary twisted limbs radiating upward/outward
+  const limbs: Array<[number, number, number, number, number, number, number]> = [
+    [0.01, 0.2, -0.34, -0.02, 0.052, 0.018, 90],
+    [0.02, 0.18, -0.18, -0.26, 0.048, 0.016, 85],
+    [0.04, 0.17, 0.16, -0.3, 0.05, 0.016, 85],
+    [0.05, 0.21, 0.42, -0.04, 0.046, 0.016, 80],
+    [-0.24, 0.04, -0.52, -0.08, 0.024, 0.01, 45],
+    [0.24, -0.08, 0.56, -0.16, 0.024, 0.01, 45],
+  ];
+  for (const [x0, y0, x1, y1, w0, w1, n] of limbs) {
+    sampleSegment(x0, y0, x1, y1, w0, w1, n, 0.86);
+  }
+
+  // 3. Dense organic stippled foliage canopy clusters (cloud-like layered crown)
+  const clusters: Array<{ cx: number; cy: number; rx: number; ry: number; weight: number }> = [
+    { cx: -0.52, cy: -0.05, rx: 0.28, ry: 0.22, weight: 1.0 },
+    { cx: -0.34, cy: -0.26, rx: 0.29, ry: 0.24, weight: 1.1 },
+    { cx: -0.06, cy: -0.46, rx: 0.34, ry: 0.26, weight: 1.3 },
+    { cx: 0.22, cy: -0.44, rx: 0.3, ry: 0.25, weight: 1.25 },
+    { cx: 0.44, cy: -0.22, rx: 0.31, ry: 0.24, weight: 1.15 },
+    { cx: 0.56, cy: 0.02, rx: 0.26, ry: 0.21, weight: 0.95 },
+    { cx: -0.16, cy: -0.18, rx: 0.26, ry: 0.2, weight: 0.85 },
+    { cx: 0.22, cy: -0.12, rx: 0.28, ry: 0.2, weight: 0.85 },
+    { cx: 0.06, cy: -0.62, rx: 0.24, ry: 0.16, weight: 0.9 },
+  ];
+
+  const groundBudget = 240;
+  const canopyBudget = Math.max(200, count - pts.length - groundBudget);
+
+  for (let i = 0; i < canopyBudget; i++) {
+    const cl = clusters[Math.floor(rand() * clusters.length)];
+    const angle = rand() * Math.PI * 2;
+    const dist = Math.pow(rand(), 0.58);
+    const x = cl.cx + Math.cos(angle) * cl.rx * dist;
+    const y = cl.cy + Math.sin(angle) * cl.ry * dist;
+    // Highlight upper-left & outer rim of foliage like dramatic moonlight stippling
+    const rimBoost = dist > 0.65 ? 0.32 : 0;
+    const topLight = Math.max(0, (-y + 0.35) * 0.38);
+    pts.push({
+      x,
+      y,
+      b: Math.min(0.95, 0.24 + rand() * 0.36 + rimBoost + topLight),
+    });
+  }
+
+  // 4. Scattered glowing ground particles beneath the roots
+  while (pts.length < count) {
+    const angle = rand() * Math.PI * 2;
+    const r = Math.pow(rand(), 0.62);
+    const x = Math.cos(angle) * 0.78 * r;
+    const y = 0.62 + Math.sin(angle) * 0.13 * r;
+    pts.push({
+      x,
+      y,
+      b: 0.22 + (1 - r) * 0.56 * rand(),
+    });
+  }
+
+  return pts.slice(0, count);
+}
+
+export function LoginDotMorphCanvas({ activeScene }: LoginDotMorphCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef<number>(activeScene);
+
+  useEffect(() => {
+    sceneRef.current = ((activeScene % LOGIN_SCENE_COUNT) + LOGIN_SCENE_COUNT) % LOGIN_SCENE_COUNT;
+  }, [activeScene]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -262,29 +426,32 @@ export function LoginDotMorphCanvas() {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const rand = seededRandom(1337);
 
-    // Precompute State 0: 3D Dotted Constellation Network
+    // Precompute all 5 formations
     const networkPts = buildNetworkGeometry(PARTICLE_COUNT);
-    // Precompute State 1: Whale Logo (upgrades seamlessly once /codewhale-mark.png loads)
-    let whalePts: WhalePoint[] = buildFallbackWhalePoints(PARTICLE_COUNT);
+    let whalePts: GlyphPoint[] = buildFallbackWhalePoints(PARTICLE_COUNT);
     sampleCodeWhaleLogo(PARTICLE_COUNT, (loaded) => {
       whalePts = loaded;
     });
+    const thinkerPts = buildThinkerPoints(PARTICLE_COUNT);
+    const treePts = buildTreePoints(PARTICLE_COUNT);
 
-    // Precompute State 2: Ocean Grid Coordinates (62 cols x 30 rows = 1860 particles)
-    const oceanCols = 62;
+    // Scene 4: Ocean Grid (64 x 35 ~ 2200 particles)
+    const oceanCols = 64;
     const oceanRows = Math.ceil(PARTICLE_COUNT / oceanCols);
-    const oceanMeta = Array.from({ length: PARTICLE_COUNT }, (_, i) => {
-      const col = i % oceanCols;
-      const row = Math.floor(i / oceanCols);
-      return {
-        u: (col / (oceanCols - 1)) * 2 - 1, // -1..1
-        v: row / Math.max(1, oceanRows - 1), // 0 (horizon)..1 (foreground)
-      };
-    });
+    const oceanMeta = Array.from({ length: PARTICLE_COUNT }, (_, i) => ({
+      u: ((i % oceanCols) / (oceanCols - 1)) * 2 - 1,
+      v: Math.floor(i / oceanCols) / Math.max(1, oceanRows - 1),
+    }));
 
-    // Per-particle morph stagger & swirl phase
-    const stagger = Float32Array.from({ length: PARTICLE_COUNT }, () => rand() * 0.26);
-    const swirlAngle = Float32Array.from({ length: PARTICLE_COUNT }, () => rand() * Math.PI * 2);
+    // Interruptible spring presentation state per particle (Apple Fluid Interfaces: animate from current value + velocity)
+    const curX = new Float32Array(PARTICLE_COUNT);
+    const curY = new Float32Array(PARTICLE_COUNT);
+    const velX = new Float32Array(PARTICLE_COUNT);
+    const velY = new Float32Array(PARTICLE_COUNT);
+    const curSize = new Float32Array(PARTICLE_COUNT);
+    const curAlpha = new Float32Array(PARTICLE_COUNT);
+    const stiffnessVar = Float32Array.from({ length: PARTICLE_COUNT }, () => 22 + rand() * 14);
+    let initialized = false;
 
     let width = 0;
     let height = 0;
@@ -318,9 +485,10 @@ export function LoginDotMorphCanvas() {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
 
     const startMs = performance.now();
+    let prevMs = startMs;
 
-    const evalState = (
-      stateIdx: number,
+    const computeTarget = (
+      sceneIdx: number,
       i: number,
       t: number,
       rotY: number,
@@ -328,136 +496,162 @@ export function LoginDotMorphCanvas() {
       cx: number,
       cy: number,
       unit: number,
-    ): { x: number; y: number; size: number; alpha: number } => {
-      if (stateIdx === 0) {
-        // State 0: 3D Dotted Constellation Network (Screenshot 1)
+    ): { x: number; y: number; size: number; alpha: number; ch?: string } => {
+      // Scene 0: 3D Dotted Constellation Network
+      if (sceneIdx === 0) {
         const p = networkPts[i];
         const cosY = Math.cos(rotY);
         const sinY = Math.sin(rotY);
         const cosX = Math.cos(rotX);
         const sinX = Math.sin(rotX);
-
         const x1 = p.pos.x * cosY - p.pos.z * sinY;
         const z1 = p.pos.x * sinY + p.pos.z * cosY;
         const y2 = p.pos.y * cosX - z1 * sinX;
         const z2 = p.pos.y * sinX + z1 * cosX;
-
         const fov = 2.6;
         const persp = fov / (fov + z2 + 0.65);
-        const sx = cx + x1 * unit * 0.92 * persp;
-        const sy = cy + y2 * unit * 0.92 * persp;
-        const depthFade = Math.max(0.2, Math.min(1, 0.72 - z2 * 0.42));
         return {
-          x: sx,
-          y: sy,
-          size: p.isNode ? 2.15 * persp : 1.75 * persp,
-          alpha: p.b * depthFade,
+          x: cx + x1 * unit * 0.92 * persp,
+          y: cy + y2 * unit * 0.92 * persp,
+          size: p.isNode ? 2.2 * persp : 1.75 * persp,
+          alpha: p.b * Math.max(0.2, Math.min(1, 0.72 - z2 * 0.42)),
         };
       }
 
-      if (stateIdx === 1) {
-        // State 1: Exact CodeWhale Pixel Logo with subtle living swim motion
+      // Scene 1: Exact CodeWhale Pixel Logo
+      if (sceneIdx === 1) {
         const wp = whalePts[i];
-        const swimY = Math.sin(t * 2.1 - wp.x * 3.4) * 0.022;
-        const breathe = 1 + Math.sin(t * 1.4) * 0.015;
-        const sx = cx + wp.x * unit * 0.96 * breathe + smoothX * 14;
-        const sy = cy + (wp.y + swimY) * unit * 0.96 * breathe + smoothY * 10;
-        const shimmer = 0.82 + 0.18 * Math.sin(t * 3.2 + wp.x * 6 + wp.y * 4);
+        const swimY = Math.sin(t * 2.0 - wp.x * 3.4) * 0.02;
+        const breathe = 1 + Math.sin(t * 1.4) * 0.014;
         return {
-          x: sx,
-          y: sy,
+          x: cx + wp.x * unit * 0.96 * breathe + smoothX * 14,
+          y: cy + (wp.y + swimY) * unit * 0.96 * breathe + smoothY * 10,
           size: 2.15,
-          alpha: Math.min(1, wp.b * shimmer),
+          alpha: Math.min(1, wp.b * (0.82 + 0.18 * Math.sin(t * 3.0 + wp.x * 6))),
         };
       }
 
-      // State 2: Rolling 3D Stippled Monochrome Ocean
+      // Scene 2: ASCII Thinker
+      if (sceneIdx === 2) {
+        const tp = thinkerPts[i];
+        const sway = Math.sin(t * 1.1 + tp.y * 2.2) * 0.006;
+        const twinkle =
+          tp.ch === '.' ? 0.45 + 0.55 * Math.sin(t * 2.4 + i * 0.7) : 0.88 + 0.12 * Math.sin(t * 1.8 + tp.x * 5);
+        return {
+          x: cx + (tp.x + sway) * unit * 0.95 + smoothX * 12,
+          y: cy + tp.y * unit * 0.95 + smoothY * 8,
+          size: tp.ch === '.' ? 1.6 : 2.1,
+          alpha: Math.min(1, tp.b * twinkle),
+          ch: tp.ch,
+        };
+      }
+
+      // Scene 3: Stippled Organic Tree
+      if (sceneIdx === 3) {
+        const tr = treePts[i];
+        // Gentle breeze sway stronger near canopy top
+        const canopyFactor = Math.max(0, 0.55 - tr.y);
+        const breeze = Math.sin(t * 1.55 + tr.x * 2.8) * 0.018 * canopyFactor;
+        const rustle = Math.cos(t * 2.4 + tr.y * 5.0 + i * 0.13) * 0.005 * canopyFactor;
+        return {
+          x: cx + (tr.x + breeze) * unit * 1.04 + smoothX * 14,
+          y: cy + (tr.y + rustle) * unit * 1.04 + smoothY * 9,
+          size: tr.y > 0.55 ? 1.55 : 1.85,
+          alpha: tr.b,
+        };
+      }
+
+      // Scene 4: Rolling 3D Stippled Monochrome Ocean
       const om = oceanMeta[i];
       const worldX = om.u * 1.65;
       const z = (1 - om.v) * 2.2 + 0.35;
       const persp = 2.4 / (2.4 + z * 0.8);
-
-      const wave1 = Math.sin(worldX * 2.7 + t * 1.9 - z * 1.85);
-      const wave2 = Math.cos(worldX * 1.5 - z * 2.8 + t * 1.35);
-      const wave3 = Math.sin((worldX - z) * 4.1 + t * 2.4) * 0.35;
+      const wave1 = Math.sin(worldX * 2.7 + t * 1.85 - z * 1.85);
+      const wave2 = Math.cos(worldX * 1.5 - z * 2.8 + t * 1.3);
+      const wave3 = Math.sin((worldX - z) * 4.1 + t * 2.35) * 0.35;
       const elev = (wave1 * 0.52 + wave2 * 0.42 + wave3 * 0.28) * (0.28 + om.v * 0.72);
       const crest = Math.max(0, Math.min(1, (elev + 0.8) / 1.6));
 
-      const horizonY = height * 0.28;
-      const depthY = horizonY + Math.pow(om.v, 1.15) * (height * 0.64);
-      const sx = cx + (worldX * width * 0.46 + smoothX * 18) * persp;
-      const sy = depthY - elev * 46 * persp + smoothY * 8 * om.v;
-
+      const horizonY = height * 0.22;
+      const depthY = horizonY + Math.pow(om.v, 1.15) * (height * 0.52);
       const edgeFade = Math.max(0, 1 - Math.pow(Math.abs(om.u) * 0.92, 2.8));
       const rowFade = Math.sin(Math.min(1, om.v * 1.25) * Math.PI * 0.5);
-      const alpha = rowFade * edgeFade * (0.14 + Math.pow(crest, 1.5) * 0.84);
-      const size = (1.35 + Math.pow(crest, 1.6) * 1.15) * (0.72 + om.v * 0.45);
-      return { x: sx, y: sy, size, alpha };
+
+      return {
+        x: cx + (worldX * width * 0.46 + smoothX * 18) * persp,
+        y: depthY - elev * 42 * persp + smoothY * 8 * om.v,
+        size: (1.35 + Math.pow(crest, 1.6) * 1.15) * (0.72 + om.v * 0.45),
+        alpha: rowFade * edgeFade * (0.14 + Math.pow(crest, 1.5) * 0.84),
+      };
     };
 
     const draw = (now: number) => {
+      const dt = Math.min(0.04, Math.max(0.004, (now - prevMs) * 0.001));
+      prevMs = now;
       const t = reducedMotion ? 0.5 : (now - startMs) * 0.001;
-      smoothX += (pointerX - smoothX) * 0.045;
-      smoothY += (pointerY - smoothY) * 0.045;
+
+      smoothX += (pointerX - smoothX) * 0.05;
+      smoothY += (pointerY - smoothY) * 0.05;
 
       ctx.clearRect(0, 0, width, height);
 
+      // Anchor artwork slightly above vertical center to leave serene room for the bottom live code showcase card
       const cx = width * 0.5;
-      const cy = height * 0.5;
-      const unit = Math.min(width, height) * 0.42;
+      const cy = height * 0.4;
+      const unit = Math.min(width * 0.44, height * 0.34);
 
       const rotY = t * 0.24 + smoothX * 0.32;
       const rotX = 0.22 + Math.sin(t * 0.19) * 0.14 + smoothY * 0.22;
+      const sceneIdx = sceneRef.current;
 
-      const cycleT = t % CYCLE_SEC;
-      const currentState = Math.floor(cycleT / PHASE_TOTAL_SEC) % 3;
-      const nextState = (currentState + 1) % 3;
-      const localT = cycleT - currentState * PHASE_TOTAL_SEC;
-      const morphRaw =
-        localT <= PHASE_HOLD_SEC
-          ? 0
-          : Math.min(1, (localT - PHASE_HOLD_SEC) / PHASE_MORPH_SEC);
+      const drawAscii = sceneIdx === 2;
+      if (drawAscii) {
+        ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+      }
 
       for (let i = 0; i < PARTICLE_COUNT; i++) {
-        let px: number;
-        let py: number;
-        let pSize: number;
-        let pAlpha: number;
+        const target = computeTarget(sceneIdx, i, t, rotY, rotX, cx, cy, unit);
 
-        if (morphRaw <= 0.0001) {
-          const a = evalState(currentState, i, t, rotY, rotX, cx, cy, unit);
-          px = a.x;
-          py = a.y;
-          pSize = a.size;
-          pAlpha = a.alpha;
+        if (!initialized || reducedMotion) {
+          curX[i] = target.x;
+          curY[i] = target.y;
+          velX[i] = 0;
+          velY[i] = 0;
+          curSize[i] = target.size;
+          curAlpha[i] = target.alpha;
         } else {
-          const delay = stagger[i];
-          const localProgress = Math.max(
-            0,
-            Math.min(1, (morphRaw - delay) / Math.max(0.01, 1 - delay)),
-          );
-          const e = easeInOutCubic(localProgress);
-          const a = evalState(currentState, i, t, rotY, rotX, cx, cy, unit);
-          const b = evalState(nextState, i, t, rotY, rotX, cx, cy, unit);
-
-          // Gentle mid-flight organic arc so dots flow smoothly like particles in water
-          const arc = Math.sin(e * Math.PI) * 18;
-          const ang = swirlAngle[i];
-          px = a.x + (b.x - a.x) * e + Math.cos(ang) * arc;
-          py = a.y + (b.y - a.y) * e + Math.sin(ang) * arc;
-          pSize = a.size + (b.size - a.size) * e;
-          pAlpha = a.alpha + (b.alpha - a.alpha) * e;
+          // Critically damped spring (dampingRatio = 1.0 -> c = 2 * sqrt(k)) for zero-overshoot Apple fluid feel
+          const k = stiffnessVar[i];
+          const damping = 2 * Math.sqrt(k) * 0.96;
+          const ax = (target.x - curX[i]) * k - velX[i] * damping;
+          const ay = (target.y - curY[i]) * k - velY[i] * damping;
+          velX[i] += ax * dt;
+          velY[i] += ay * dt;
+          curX[i] += velX[i] * dt;
+          curY[i] += velY[i] * dt;
+          curSize[i] += (target.size - curSize[i]) * Math.min(1, dt * 8);
+          curAlpha[i] += (target.alpha - curAlpha[i]) * Math.min(1, dt * 7);
         }
 
-        if (pAlpha < 0.03 || px < -8 || px > width + 8 || py < -8 || py > height + 8) {
+        const alpha = curAlpha[i];
+        const px = curX[i];
+        const py = curY[i];
+        if (alpha < 0.03 || px < -12 || px > width + 12 || py < -12 || py > height + 12) {
           continue;
         }
 
-        // Crisp dithered square pixel dot matching the reference screenshots
-        const s = Math.max(1.2, pSize);
-        ctx.fillStyle = `rgba(244, 245, 248, ${pAlpha.toFixed(3)})`;
-        ctx.fillRect(Math.round(px - s * 0.5), Math.round(py - s * 0.5), s, s);
+        ctx.fillStyle = `rgba(244, 245, 248, ${alpha.toFixed(3)})`;
+        if (drawAscii && target.ch && target.ch !== '.' && i % 2 === 0) {
+          ctx.fillText(target.ch, px, py);
+        } else {
+          const s = Math.max(1.2, curSize[i]);
+          ctx.fillRect(Math.round(px - s * 0.5), Math.round(py - s * 0.5), s, s);
+        }
       }
+
+      initialized = true;
 
       if (!reducedMotion) {
         rafId = window.requestAnimationFrame(draw);
