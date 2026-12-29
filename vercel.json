@@ -12,6 +12,7 @@
     { "source": "/api/health", "destination": "/api/engine" },
     { "source": "/api/analyze", "destination": "/api/engine" },
     { "source": "/api/chat", "destination": "/api/engine" },
+    { "source": "/api/activity", "destination": "/api/engine" },
     { "source": "/api/audits", "destination": "/api/engine" },
     { "source": "/api/audits/:path*", "destination": "/api/engine" }
   ]

@@ -13,6 +13,7 @@ import {
   startWorkspaceSelfAudit,
   streamAuditEvents,
   streamLiveAnalyze,
+  trackUserActivity,
   type AuditStreamEvent,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
@@ -1106,6 +1107,7 @@ export function App() {
   };
 
   async function handleSignOut() {
+    await trackUserActivity({ eventType: 'logout' });
     await signOutBetterAuth();
     await clearServerSession();
     setLoginDismissed(false);
@@ -1118,7 +1120,10 @@ export function App() {
       <LoginPage
         authInitializing={authLoading}
         initialError={oauthError}
-        onBack={() => setLoginDismissed(true)}
+        onBack={() => {
+          void trackUserActivity({ eventType: 'guest_continue', targetLabel: 'Workspace' });
+          setLoginDismissed(true);
+        }}
       />
     );
   }
@@ -1174,7 +1179,17 @@ export function App() {
           sidebarCollapsed={sidebarCollapsed}
           onExpandSidebar={() => setSidebarCollapsed(false)}
           mode={mode}
-          onChangeMode={setMode}
+          onChangeMode={(nextMode) => {
+            setMode(nextMode);
+            if (nextMode === 'report' && activeSession?.scan) {
+              void trackUserActivity({
+                eventType: 'report_viewed',
+                sourceKind: activeSession.sourceKind,
+                targetLabel: activeSession.scan.sourceLabel,
+                metadata: { score: activeSession.scan.score },
+              });
+            }
+          }}
           sessionTitle={activeSession?.title ?? null}
           findingCount={activeSession?.scan?.findings.length ?? 0}
           engineOnline={engineOnline}

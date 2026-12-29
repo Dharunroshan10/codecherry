@@ -546,6 +546,30 @@ export async function askLiveChat(params: {
   };
 }
 
+export async function trackUserActivity(params: {
+  eventType:
+    | 'guest_continue'
+    | 'login_google'
+    | 'login_email'
+    | 'signup_email'
+    | 'logout'
+    | 'report_viewed'
+    | 'fix_prompt_copied';
+  sourceKind?: string;
+  targetLabel?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    await apiFetch('/api/activity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
+}
+
 export async function askGroundedChat(
   auditId: string,
   question: string,

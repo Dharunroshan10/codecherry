@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, Check, Copy, KeyRound, Mail, User } from 'lucide-react';
+import { trackUserActivity } from '../lib/apiClient';
 import {
   checkBetterAuthStatus,
   signInWithEmailBetterAuth,
@@ -225,8 +226,10 @@ export function LoginPage({
     try {
       if (authMode === 'signup') {
         await signUpWithEmailBetterAuth(name, email, password);
+        void trackUserActivity({ eventType: 'signup_email', targetLabel: email.trim() });
       } else {
         await signInWithEmailBetterAuth(email, password);
+        void trackUserActivity({ eventType: 'login_email', targetLabel: email.trim() });
       }
     } catch (err) {
       setErrorMsg(
@@ -243,6 +246,7 @@ export function LoginPage({
     setSigningInGoogle(true);
 
     try {
+      void trackUserActivity({ eventType: 'login_google', targetLabel: 'Google OAuth' });
       await signInWithGoogleBetterAuth();
     } catch (err) {
       setSigningInGoogle(false);

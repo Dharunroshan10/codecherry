@@ -8,6 +8,10 @@ import { runLiveAnalysisStream } from '../server/pipeline/liveAnalyzer.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from '../server/stage4/llmRouter.ts';
 import {
+  extractRequestClientMeta,
+  recordUserActivity,
+} from '../server/storage/activityStore.ts';
+import {
   getServerlessAuditForUser,
   isPgAuditStoreReady,
   listServerlessAuditsForUser,
@@ -39,6 +43,21 @@ const ChatBodySchema = z.object({
   auditId: z.string().max(128).optional().nullable(),
   question: z.string().min(1).max(4000),
   report: z.any().optional().nullable(),
+});
+
+const ActivityBodySchema = z.object({
+  eventType: z.enum([
+    'guest_continue',
+    'login_google',
+    'login_email',
+    'signup_email',
+    'logout',
+    'report_viewed',
+    'fix_prompt_copied',
+  ]),
+  sourceKind: z.string().max(40).optional(),
+  targetLabel: z.string().max(180).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const SESSION_COOKIE_FALLBACK = 'cw_anon_uid';
@@ -94,7 +113,10 @@ async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<
   return JSON.parse(text);
 }
 
-async function resolveUserId(req: IncomingMessage, res: ServerResponse): Promise<string> {
+async function resolveUserIdentity(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<{ userId: string; isAuthenticated: boolean }> {
   const cookies = parseCookies(req.headers.cookie);
 
   if (
@@ -106,7 +128,7 @@ async function resolveUserId(req: IncomingMessage, res: ServerResponse): Promise
         headers: fromNodeHeaders(req.headers),
       });
       if (baSession?.user?.id) {
-        return baSession.user.id;
+        return { userId: baSession.user.id, isAuthenticated: true };
       }
     } catch {
       // Fall through to signed/anon cookie id
@@ -115,7 +137,7 @@ async function resolveUserId(req: IncomingMessage, res: ServerResponse): Promise
 
   const existingAnon = cookies[SESSION_COOKIE_FALLBACK];
   if (existingAnon && /^[0-9a-f-]{36}$/i.test(existingAnon)) {
-    return existingAnon;
+    return { userId: existingAnon, isAuthenticated: false };
   }
 
   const generated = crypto.randomUUID();
@@ -131,7 +153,7 @@ async function resolveUserId(req: IncomingMessage, res: ServerResponse): Promise
       ...(isProd ? ['Secure'] : []),
     ].join('; '),
   );
-  return generated;
+  return { userId: generated, isAuthenticated: false };
 }
 
 /**
@@ -176,7 +198,7 @@ export default async function handler(
 
     // 2. List persisted audits for current user
     if (method === 'GET' && pathname === '/api/audits') {
-      const userId = await resolveUserId(req, res);
+      const { userId } = await resolveUserIdentity(req, res);
       const audits = await listServerlessAuditsForUser(userId, 20);
       sendJson(res, 200, { audits });
       return;
@@ -185,7 +207,7 @@ export default async function handler(
     // 3. Single audit lookup (IDOR-protected by user_id)
     const auditDetailMatch = pathname.match(/^\/api\/audits\/([^/]+)$/);
     if (method === 'GET' && auditDetailMatch) {
-      const userId = await resolveUserId(req, res);
+      const { userId } = await resolveUserIdentity(req, res);
       const auditId = decodeURIComponent(auditDetailMatch[1]);
       const found = await getServerlessAuditForUser(auditId, userId);
       if (!found) {
@@ -198,7 +220,8 @@ export default async function handler(
 
     // 4. Unified SSE Streaming Analysis (`POST /api/analyze`)
     if (method === 'POST' && pathname === '/api/analyze') {
-      const userId = await resolveUserId(req, res);
+      const { userId, isAuthenticated } = await resolveUserIdentity(req, res);
+      const clientMeta = extractRequestClientMeta(req);
       const rawBody = await readJsonBody(req);
       const parsed = AnalyzeBodySchema.safeParse(rawBody);
       if (!parsed.success) {
@@ -209,6 +232,16 @@ export default async function handler(
       }
 
       const auditId = crypto.randomUUID();
+      void recordUserActivity({
+        userId,
+        isAuthenticated,
+        eventType: 'scan_started',
+        sourceKind: parsed.data.kind,
+        targetLabel: parsed.data.sourceLabel || parsed.data.repoUrl || parsed.data.url || parsed.data.kind,
+        metadata: { auditId, depth: parsed.data.depth },
+        ...clientMeta,
+      });
+
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -235,11 +268,26 @@ export default async function handler(
       }, 12_000);
 
       try {
-        await runLiveAnalysisStream({
+        const result = await runLiveAnalysisStream({
           auditId,
           userId,
           input: parsed.data,
           emit: (ev) => writeEvent(ev as Record<string, unknown>),
+        });
+        void recordUserActivity({
+          userId,
+          isAuthenticated,
+          eventType: 'scan_completed',
+          sourceKind: parsed.data.kind,
+          targetLabel: result.report.sourceLabel,
+          metadata: {
+            auditId,
+            score: result.report.score,
+            findings: result.report.findings.length,
+            filesScanned: result.report.filesScanned,
+            llmStatus: result.report.llmTelemetry?.llmStatus ?? null,
+          },
+          ...clientMeta,
         });
       } catch (err) {
         const msg = scrubSecrets(err instanceof Error ? err.message : 'Analysis failed.');
@@ -253,7 +301,8 @@ export default async function handler(
 
     // 5. Grounded AI Chat (`POST /api/chat`)
     if (method === 'POST' && pathname === '/api/chat') {
-      const userId = await resolveUserId(req, res);
+      const { userId, isAuthenticated } = await resolveUserIdentity(req, res);
+      const clientMeta = extractRequestClientMeta(req);
       const rawBody = await readJsonBody(req);
       const parsed = ChatBodySchema.safeParse(rawBody);
       if (!parsed.success) {
@@ -287,7 +336,43 @@ export default async function handler(
         chunks,
         question: parsed.data.question,
       });
+      void recordUserActivity({
+        userId,
+        isAuthenticated,
+        eventType: 'chat_asked',
+        sourceKind: report?.mode ?? 'chat',
+        targetLabel: report?.sourceLabel ?? 'General chat',
+        metadata: {
+          auditId: parsed.data.auditId ?? null,
+          questionPreview: parsed.data.question.slice(0, 140),
+          llmStatus: reply.llmStatus,
+        },
+        ...clientMeta,
+      });
       sendJson(res, 200, reply);
+      return;
+    }
+
+    // 6. Client Activity Tracking (`POST /api/activity`)
+    if (method === 'POST' && pathname === '/api/activity') {
+      const { userId, isAuthenticated } = await resolveUserIdentity(req, res);
+      const clientMeta = extractRequestClientMeta(req);
+      const rawBody = await readJsonBody(req);
+      const parsed = ActivityBodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, { error: 'Invalid activity payload.' });
+        return;
+      }
+      await recordUserActivity({
+        userId,
+        isAuthenticated,
+        eventType: parsed.data.eventType,
+        sourceKind: parsed.data.sourceKind ?? null,
+        targetLabel: parsed.data.targetLabel ?? null,
+        metadata: parsed.data.metadata,
+        ...clientMeta,
+      });
+      sendJson(res, 200, { ok: true });
       return;
     }
 

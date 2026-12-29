@@ -52,6 +52,7 @@ import { sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './securit
 import { LlmGateway } from './stage4/llmGateway.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
 import { AuditDatabase } from './storage/database.ts';
+import { extractRequestClientMeta, recordUserActivity } from './storage/activityStore.ts';
 import { getServerlessAuditForUser } from './storage/pgAuditStore.ts';
 import { ProductionLedger, type PriorityLane } from './storage/productionLedger.ts';
 import type { AuditMode, AuditReport, AuditStartRequest, ScanDepth } from './types.ts';
@@ -462,7 +463,19 @@ export function createApp(options?: {
     }, 12_000);
 
     try {
-      await runLiveAnalysisStream({
+      const reqUser = getRequestUser(req);
+      const clientMeta = extractRequestClientMeta(req);
+      void recordUserActivity({
+        userId: reqUser.id,
+        isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
+        eventType: 'scan_started',
+        sourceKind: parsed.data.kind,
+        targetLabel: parsed.data.sourceLabel || parsed.data.repoUrl || parsed.data.url || parsed.data.kind,
+        metadata: { auditId, depth: parsed.data.depth },
+        ...clientMeta,
+      });
+
+      const result = await runLiveAnalysisStream({
         auditId,
         userId,
         input: {
@@ -470,6 +483,21 @@ export function createApp(options?: {
           allowLoopbackForTest: options?.allowLoopbackForTest,
         },
         emit: (ev) => emit(ev as Record<string, unknown>),
+      });
+
+      void recordUserActivity({
+        userId: reqUser.id,
+        isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
+        eventType: 'scan_completed',
+        sourceKind: parsed.data.kind,
+        targetLabel: result.report.sourceLabel,
+        metadata: {
+          auditId,
+          score: result.report.score,
+          findings: result.report.findings.length,
+          filesScanned: result.report.filesScanned,
+        },
+        ...clientMeta,
       });
     } catch (err) {
       emit({
@@ -519,7 +547,39 @@ export function createApp(options?: {
     }
 
     const reply = await answerGroundedChatFromReport({ report, chunks, question });
+    const reqUser = getRequestUser(req);
+    void recordUserActivity({
+      userId: reqUser.id,
+      isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
+      eventType: 'chat_asked',
+      sourceKind: report?.mode ?? 'chat',
+      targetLabel: report?.sourceLabel ?? 'General chat',
+      metadata: { auditId: auditId || null, questionPreview: question.slice(0, 140) },
+      ...extractRequestClientMeta(req),
+    });
     res.json(reply);
+  });
+
+  app.post('/api/activity', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const reqUser = getRequestUser(req);
+    const eventType = typeof req.body?.eventType === 'string' ? req.body.eventType.trim() : '';
+    if (!eventType) {
+      res.status(400).json({ error: 'eventType is required.' });
+      return;
+    }
+    await recordUserActivity({
+      userId: reqUser.id,
+      isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
+      eventType,
+      sourceKind: typeof req.body?.sourceKind === 'string' ? req.body.sourceKind : null,
+      targetLabel: typeof req.body?.targetLabel === 'string' ? req.body.targetLabel : null,
+      metadata:
+        req.body?.metadata && typeof req.body.metadata === 'object'
+          ? (req.body.metadata as Record<string, unknown>)
+          : undefined,
+      ...extractRequestClientMeta(req),
+    });
+    res.json({ ok: true });
   });
 
   // ---- Audit List & Detail (IDOR Protected) ----
