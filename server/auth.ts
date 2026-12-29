@@ -69,13 +69,15 @@ function buildPgPool(rawConnectionString: string): Pool {
     }
   }
 
-  return new Pool({
+  const pool = new Pool({
     connectionString,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
     max: 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
   });
+  pool.on('error', () => undefined);
+  return pool;
 }
 
 function createBetterAuth() {

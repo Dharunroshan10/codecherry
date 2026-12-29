@@ -38,7 +38,7 @@ before(async () => {
   delete process.env.NVIDIA_API_KEY;
   kavinJwt = signAuthJwt({ sub: 'founder_kavin' });
 
-  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-flagship-'));
+  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codecherry-flagship-'));
   repoDir = path.join(tempRoot, 'sample-saas');
   await fs.mkdir(path.join(repoDir, 'src', 'db'), { recursive: true });
   await fs.mkdir(path.join(repoDir, 'src', 'services'), { recursive: true });

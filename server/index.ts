@@ -286,7 +286,7 @@ export function createApp(options?: {
 
   // Mount Better Auth handler BEFORE express.json() so it reads raw request bodies cleanly.
   // Skip internal custom endpoints (/api/auth/session, /api/auth/logout, /api/auth/config).
-  app.all('/api/auth/*splat', (req: Request, res: Response, next) => {
+  app.all('/api/auth/*splat', async (req: Request, res: Response, next) => {
     const reqPath = req.path.replace(/\/+$/, '');
     if (
       reqPath === '/api/auth/session' ||
@@ -296,8 +296,20 @@ export function createApp(options?: {
       next();
       return;
     }
-    const nodeHandler = toNodeHandler(getBetterAuthInstance());
-    void nodeHandler(req, res);
+    try {
+      const nodeHandler = toNodeHandler(getBetterAuthInstance());
+      await nodeHandler(req, res);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(503).json({
+          error: 'Auth database temporarily unreachable.',
+          code: 'AUTH_DB_UNAVAILABLE',
+        });
+      }
+      safeLog('warn', 'Better Auth handler error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   // Capture rawBody for HMAC verification on billing webhook
@@ -804,7 +816,7 @@ export function createApp(options?: {
         sourceLabel = body.sourceLabel || zipFile.originalname || extracted.rootLabel;
         mode = 'archive';
       } else if (rawFiles.length > 0) {
-        uploadedDir = await createEphemeralSandbox('codewhale-files-');
+        uploadedDir = await createEphemeralSandbox('codecherry-files-');
         const resolvedRoot = path.resolve(uploadedDir);
         const relPaths = Array.isArray(req.body?.relativePaths)
           ? (req.body.relativePaths as string[])
@@ -1155,8 +1167,8 @@ export function createApp(options?: {
       const sourceLabel = `${path.basename(workspaceRoot)} (live workspace)`;
       const auditId = crypto.randomUUID();
 
-      // Copy workspace source files (excluding node_modules/dist/.git/.codewhale-data) into an isolated ephemeral sandbox
-      const sandboxDir = await createEphemeralSandbox('codewhale-ws-');
+      // Copy workspace source files (excluding node_modules/dist/.git/.codecherry-data) into an isolated ephemeral sandbox
+      const sandboxDir = await createEphemeralSandbox('codecherry-ws-');
       const allowedTop = ['src', 'server', 'supabase', 'package.json', 'AGENTS.md', 'CLAUDE.md', '.auditrules.yaml'];
       for (const item of allowedTop) {
         const srcPath = path.join(workspaceRoot, item);
@@ -1284,7 +1296,7 @@ if (isMain) {
   const port = Number(process.env.PORT || 4174);
   const instance = createApp();
   const server = instance.app.listen(port, '127.0.0.1', () => {
-    safeLog('info', `CodeWhale auditing engine listening on http://127.0.0.1:${port}`);
+    safeLog('info', `CodeCherry auditing engine listening on http://127.0.0.1:${port}`);
   });
 
   let closing = false;

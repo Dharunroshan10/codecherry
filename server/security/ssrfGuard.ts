@@ -263,7 +263,7 @@ async function performPinnedHttpRequest(params: {
   }
 
   const headers: Record<string, string> = {
-    'User-Agent': 'CodeWhaleSecurityAuditor/1.0 (+defensive-posture-check)',
+    'User-Agent': 'CodeCherrySecurityAuditor/1.0 (+defensive-posture-check)',
     ...toHeaderRecord(params.init.headers),
   };
   if (bodyBuf && !headers['Content-Length'] && !headers['content-length']) {

@@ -60,7 +60,7 @@ const ActivityBodySchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
-const SESSION_COOKIE_FALLBACK = 'cw_anon_uid';
+const SESSION_COOKIE_FALLBACK = 'cc_anon_uid';
 const MAX_REQUEST_BYTES = 4_200_000;
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {

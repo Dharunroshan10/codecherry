@@ -1,4 +1,4 @@
--- CodeWhale Migration 0006: 2-Layer Hybrid Architecture & Prompt Versioning
+-- CodeCherry Migration 0006: 2-Layer Hybrid Architecture & Prompt Versioning
 
 ALTER TABLE audit_runs
   ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'free',

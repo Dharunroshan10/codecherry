@@ -149,7 +149,7 @@ function filePriorityScore(p: string): number {
 function buildGitHubHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'CodeWhale-Security-Auditor/1.0',
+    'User-Agent': 'CodeCherry-Security-Auditor/1.0',
   };
   const token = process.env.GITHUB_TOKEN?.trim();
   if (token) {
@@ -302,7 +302,7 @@ export async function fetchPublicGitHubRepoViaApi(params: {
         try {
           const { response } = await safeFetch(
             rawUrl,
-            { headers: { 'User-Agent': 'CodeWhale-Security-Auditor/1.0' } },
+            { headers: { 'User-Agent': 'CodeCherry-Security-Auditor/1.0' } },
             { timeoutMs: 7000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
           );
           if (!response.ok) return null;

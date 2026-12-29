@@ -44,9 +44,9 @@ describe('Full Security Hardening Verification Suite', () => {
     }
 
     process.env.SUPABASE_JWT_SECRET = 'test-super-secret-jwt-signing-key-32-chars!';
-    process.env.ALLOWED_ORIGINS = 'https://app.codewhale.dev,https://www.codewhale.dev';
+    process.env.ALLOWED_ORIGINS = 'https://app.codecherry.dev,https://www.codecherry.dev';
 
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-sec-suite-'));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codecherry-sec-suite-'));
 
     // Redirect & 6MB streaming trap server
     redirectServer = http.createServer((req, res) => {
@@ -209,10 +209,10 @@ describe('Full Security Hardening Verification Suite', () => {
       // Allowlisted Origin passes preflight with exact headers + Vary: Origin
       const okOpt = await fetch(`${apiBase}/api/audits`, {
         method: 'OPTIONS',
-        headers: { Origin: 'https://app.codewhale.dev' },
+        headers: { Origin: 'https://app.codecherry.dev' },
       });
       assert.equal(okOpt.status, 204);
-      assert.equal(okOpt.headers.get('access-control-allow-origin'), 'https://app.codewhale.dev');
+      assert.equal(okOpt.headers.get('access-control-allow-origin'), 'https://app.codecherry.dev');
       assert.equal(okOpt.headers.get('access-control-allow-credentials'), 'true');
       assert.ok(okOpt.headers.get('vary')?.includes('Origin'));
     } finally {
@@ -353,7 +353,7 @@ describe('Full Security Hardening Verification Suite', () => {
     assert.equal(syncBody.source, 'supabase');
 
     const setCookie = syncRes.headers.get('set-cookie') || '';
-    assert.ok(setCookie.includes('codewhale_session='), 'Must mint codewhale_session cookie');
+    assert.ok(setCookie.includes('codecherry_session='), 'Must mint codecherry_session cookie');
     assert.ok(setCookie.includes('HttpOnly'), 'Session cookie must be HttpOnly');
     const cookiePair = setCookie.split(';')[0];
 

@@ -45,7 +45,7 @@ describe('2-Layer Hybrid Architecture (Layer 1 $0 -> Pass A/B/C, Failover & Runt
       delete process.env[k];
     }
 
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-hybrid-test-'));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codecherry-hybrid-test-'));
     sampleRepoDir = path.join(tempDir, 'sample-hybrid-app');
     await fs.mkdir(path.join(sampleRepoDir, 'src', 'routes'), { recursive: true });
     await fs.mkdir(path.join(sampleRepoDir, 'src', 'middleware'), { recursive: true });

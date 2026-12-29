@@ -253,7 +253,7 @@ export function FindingCard({
               <div className="comment-card__author-left">
                 <BrandMark className="comment-card__author-mark" />
                 <span className="comment-card__author-meta">
-                  CodeWhale · {finding.severity[0]}
+                  CodeCherry · {finding.severity[0]}
                   {finding.severity.slice(1).toLowerCase()} · {finding.category}
                   {finding.symbol ? ` · ${finding.symbol}` : ''}
                 </span>

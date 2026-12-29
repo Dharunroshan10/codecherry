@@ -17,5 +17,6 @@ dist-ssr
 Thumbs.db
 
 # Audit engine local DB & temp uploads
+.codecherry-data/
 .codewhale-data/
 .secondread-data/

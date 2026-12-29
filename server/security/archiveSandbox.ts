@@ -19,7 +19,7 @@ export class ArchiveSecurityError extends Error {
   }
 }
 
-export async function createEphemeralSandbox(prefix = 'codewhale-sandbox-'): Promise<string> {
+export async function createEphemeralSandbox(prefix = 'codecherry-sandbox-'): Promise<string> {
   const dir = path.join(os.tmpdir(), `${prefix}${crypto.randomUUID()}`);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
@@ -32,7 +32,7 @@ export async function cleanupSandbox(dir: string | null | undefined): Promise<vo
   // Only delete temp directories created under os.tmpdir() with our explicit prefix
   if (
     !resolved.startsWith(tmpRoot) ||
-    (!path.basename(resolved).startsWith('codewhale-') && !path.basename(resolved).startsWith('secondread-'))
+    (!path.basename(resolved).startsWith('codecherry-') && !path.basename(resolved).startsWith('codewhale-') && !path.basename(resolved).startsWith('secondread-'))
   ) {
     return;
   }
@@ -182,7 +182,7 @@ export async function safeExtractZip(
   }
 
   const safeJob = jobId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36) || crypto.randomUUID();
-  const destDir = path.join(os.tmpdir(), `codewhale-zip-${safeJob}-${crypto.randomUUID().slice(0, 8)}`);
+  const destDir = path.join(os.tmpdir(), `codecherry-zip-${safeJob}-${crypto.randomUUID().slice(0, 8)}`);
   await fs.mkdir(destDir, { recursive: true, mode: 0o700 });
   const resolvedRoot = path.resolve(destDir);
 

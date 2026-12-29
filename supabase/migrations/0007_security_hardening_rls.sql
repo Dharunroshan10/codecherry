@@ -1,4 +1,4 @@
--- CodeWhale Migration 0007: Strict Server-Side RLS, IDOR Protection & Credit/Payment Revocation
+-- CodeCherry Migration 0007: Strict Server-Side RLS, IDOR Protection & Credit/Payment Revocation
 
 ALTER TABLE audit_runs
   ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';

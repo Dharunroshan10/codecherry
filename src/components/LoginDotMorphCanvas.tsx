@@ -120,27 +120,31 @@ function buildNetworkGeometry(count: number) {
 }
 
 /**
- * Scene 1: Fallback whale silhouette until `/codewhale-mark.png` decodes.
+ * Scene 1: Fallback pixel-cherry silhouette until `/codecherry-mark.png` decodes.
  */
-function buildFallbackWhalePoints(count: number): GlyphPoint[] {
+function buildFallbackCherryPoints(count: number): GlyphPoint[] {
   const rand = seededRandom(991);
   const pts: GlyphPoint[] = [];
   let guard = 0;
 
-  while (pts.length < count && guard < count * 30) {
+  while (pts.length < count && guard < count * 35) {
     guard++;
-    const x = (rand() * 2 - 1) * 0.92;
-    const y = (rand() * 2 - 1) * 0.62;
-    const bodyDx = (x + 0.14) / 0.62;
-    const bodyDy = (y - 0.05) / 0.28;
-    const inBody = bodyDx * bodyDx + bodyDy * bodyDy <= 1 && y > -0.22;
-    const inTailStock = x >= 0.35 && x <= 0.66 && Math.abs(y - (0.04 - (x - 0.35) * 0.75)) < 0.09;
-    const inFlukeLeft = x >= 0.42 && x <= 0.62 && y >= -0.44 && y <= -0.18 && Math.abs((x - 0.52) * 1.4 + (y + 0.3)) < 0.15;
-    const inFlukeRight = x >= 0.58 && x <= 0.84 && y >= -0.42 && y <= -0.18 && Math.abs((x - 0.71) * 1.1 - (y + 0.3)) < 0.14;
-    const inFin = x >= -0.12 && x <= 0.16 && y >= 0.22 && y <= 0.48 && Math.abs((x - 0.02) - (y - 0.24) * 0.45) < 0.09;
+    const x = (rand() * 2 - 1) * 0.85;
+    const y = (rand() * 2 - 1) * 0.9;
 
-    if (inBody || inTailStock || inFlukeLeft || inFlukeRight || inFin) {
-      pts.push({ x: Math.round(x * 38) / 38, y: Math.round(y * 38) / 38, b: 0.68 + rand() * 0.32 });
+    // Twin cherry bowls at bottom
+    const dLeft = Math.hypot((x + 0.28) / 0.28, (y - 0.34) / 0.26);
+    const dRight = Math.hypot((x - 0.28) / 0.28, (y - 0.34) / 0.26);
+    const inLeft = dLeft <= 1 && dLeft >= 0.72;
+    const inRight = dRight <= 1 && dRight >= 0.72;
+    // Curved stems meeting near (0.0, -0.45)
+    const inStemL = y >= -0.48 && y <= 0.14 && Math.abs(x - (-0.02 - (y + 0.48) * 0.42)) < 0.038;
+    const inStemR = y >= -0.48 && y <= 0.14 && Math.abs(x - (0.02 + (y + 0.48) * 0.42)) < 0.038;
+    // Leaf on top-right
+    const inLeaf = x >= 0.02 && x <= 0.38 && y >= -0.66 && y <= -0.38 && Math.hypot((x - 0.2) / 0.18, (y + 0.52) / 0.1) <= 1;
+
+    if (inLeft || inRight || inStemL || inStemR || inLeaf) {
+      pts.push({ x: Math.round(x * 36) / 36, y: Math.round(y * 36) / 36, b: 0.7 + rand() * 0.3 });
     }
   }
   while (pts.length < count) {
@@ -149,7 +153,7 @@ function buildFallbackWhalePoints(count: number): GlyphPoint[] {
   return pts;
 }
 
-function sampleCodeWhaleLogo(count: number, onReady: (pts: GlyphPoint[]) => void) {
+function sampleCodeCherryLogo(count: number, onReady: (pts: GlyphPoint[]) => void) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => {
@@ -207,7 +211,7 @@ function sampleCodeWhaleLogo(count: number, onReady: (pts: GlyphPoint[]) => void
     sampled.sort((a, b) => a.x - b.x + (a.y - b.y) * 0.2);
     onReady(sampled);
   };
-  img.src = '/codewhale-mark.png';
+  img.src = '/codecherry-mark.png';
 }
 
 /**
@@ -428,9 +432,9 @@ export function LoginDotMorphCanvas({ activeScene }: LoginDotMorphCanvasProps) {
 
     // Precompute all 5 formations
     const networkPts = buildNetworkGeometry(PARTICLE_COUNT);
-    let whalePts: GlyphPoint[] = buildFallbackWhalePoints(PARTICLE_COUNT);
-    sampleCodeWhaleLogo(PARTICLE_COUNT, (loaded) => {
-      whalePts = loaded;
+    let logoPts: GlyphPoint[] = buildFallbackCherryPoints(PARTICLE_COUNT);
+    sampleCodeCherryLogo(PARTICLE_COUNT, (loaded) => {
+      logoPts = loaded;
     });
     const thinkerPts = buildThinkerPoints(PARTICLE_COUNT);
     const treePts = buildTreePoints(PARTICLE_COUNT);
@@ -518,16 +522,16 @@ export function LoginDotMorphCanvas({ activeScene }: LoginDotMorphCanvasProps) {
         };
       }
 
-      // Scene 1: Exact CodeWhale Pixel Logo
+      // Scene 1: Exact CodeCherry Pixel Logo
       if (sceneIdx === 1) {
-        const wp = whalePts[i];
-        const swimY = Math.sin(t * 2.0 - wp.x * 3.4) * 0.02;
+        const cp = logoPts[i];
+        const floatY = Math.sin(t * 1.9 - cp.x * 2.8) * 0.018;
         const breathe = 1 + Math.sin(t * 1.4) * 0.014;
         return {
-          x: cx + wp.x * unit * 0.96 * breathe + smoothX * 14,
-          y: cy + (wp.y + swimY) * unit * 0.96 * breathe + smoothY * 10,
+          x: cx + cp.x * unit * 0.96 * breathe + smoothX * 14,
+          y: cy + (cp.y + floatY) * unit * 0.96 * breathe + smoothY * 10,
           size: 2.15,
-          alpha: Math.min(1, wp.b * (0.82 + 0.18 * Math.sin(t * 3.0 + wp.x * 6))),
+          alpha: Math.min(1, cp.b * (0.82 + 0.18 * Math.sin(t * 3.0 + cp.x * 6))),
         };
       }
 

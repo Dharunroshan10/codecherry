@@ -1,4 +1,4 @@
--- CodeWhale Migration 0010: User Activity Audit Trail in Supabase Postgres
+-- CodeCherry Migration 0010: User Activity Audit Trail in Supabase Postgres
 -- Strictly server-only (RLS enabled, zero anon/authenticated grants) + security_invoker view for Supabase Table Editor.
 
 CREATE TABLE IF NOT EXISTS user_activity (

@@ -54,7 +54,7 @@ export default async function handler(
     res.setHeader(
       'Set-Cookie',
       [
-        'cw_anon_uid=',
+        'cc_anon_uid=',
         'Path=/',
         'HttpOnly',
         'SameSite=Lax',

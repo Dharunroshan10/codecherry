@@ -5,23 +5,23 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - codewhale_redis:/data
+      - codecherry_redis:/data
     restart: unless-stopped
 
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_USER: codewhale
-      POSTGRES_PASSWORD: codewhale_dev_change_me
-      POSTGRES_DB: codewhale
+      POSTGRES_USER: codecherry
+      POSTGRES_PASSWORD: codecherry_dev_change_me
+      POSTGRES_DB: codecherry
     ports:
       - "5432:5432"
     volumes:
-      - codewhale_pg:/var/lib/postgresql/data
+      - codecherry_pg:/var/lib/postgresql/data
       - ./supabase/migrations/0002_audit_engine_pgvector.sql:/docker-entrypoint-initdb.d/02_audit_engine.sql:ro
     restart: unless-stopped
 
-  codewhale-server:
+  codecherry-server:
     build:
       context: .
       dockerfile: Dockerfile.sandbox
@@ -29,7 +29,7 @@ services:
     environment:
       PORT: "4174"
       REDIS_URL: "redis://redis:6379"
-      DATABASE_URL: "postgres://codewhale:codewhale_dev_change_me@postgres:5432/codewhale"
+      DATABASE_URL: "postgres://codecherry:codecherry_dev_change_me@postgres:5432/codecherry"
       ENABLE_DOCKER_SANDBOX: "false"
     ports:
       - "4174:4174"
@@ -38,5 +38,5 @@ services:
       - postgres
 
 volumes:
-  codewhale_redis:
-  codewhale_pg:
+  codecherry_redis:
+  codecherry_pg:

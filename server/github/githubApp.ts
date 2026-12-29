@@ -102,7 +102,7 @@ export class GithubAppClient {
         Authorization: `Bearer ${params.bearer}`,
         Accept: params.accept ?? 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'codewhale-github-app',
+        'User-Agent': 'codecherry-github-app',
         ...(params.body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: params.body ? JSON.stringify(params.body) : undefined,
@@ -179,7 +179,7 @@ export class GithubAppClient {
     return res.status === 404 ? null : res.text;
   }
 
-  /** Creates or updates the single CodeWhale summary comment (never spams new comments). */
+  /** Creates or updates the single CodeCherry summary comment (never spams new comments). */
   async upsertSummaryComment(params: {
     installationId: number;
     owner: string;
@@ -286,7 +286,7 @@ export class GithubAppClient {
 
   private checkRunBody(input: CheckRunInput, includeHeadSha: boolean): Record<string, unknown> {
     return {
-      name: 'CodeWhale Security Audit',
+      name: 'CodeCherry Security Audit',
       ...(includeHeadSha ? { head_sha: input.headSha } : {}),
       status: input.status,
       ...(input.status === 'completed' ? { conclusion: input.conclusion, completed_at: new Date().toISOString() } : {}),

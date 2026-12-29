@@ -47,7 +47,7 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { WorkspaceModals, type ModalKind, type RepoSubmitPayload, type UrlSubmitPayload } from './components/WorkspaceModals';
 
-const STORAGE_KEY = 'codewhale_sessions_v1';
+const STORAGE_KEY = 'codecherry_sessions_v1';
 
 function loadSessions(): ScanSession[] {
   try {

@@ -15,8 +15,8 @@ export function BrandMark({
 
   return (
     <img
-      src="/codewhale-mark.png"
-      alt="CodeWhale"
+      src="/codecherry-mark.png"
+      alt="CodeCherry"
       className={`brand-mark ${activeAccent ? `brand-mark--${activeAccent}` : ''} ${className}`}
       draggable={false}
     />

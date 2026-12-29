@@ -26,13 +26,15 @@ function buildPgPool(rawConnectionString: string): Pool {
     }
   }
 
-  return new Pool({
+  const pool = new Pool({
     connectionString,
     ssl: isLocal ? undefined : { rejectUnauthorized: false },
     max: 5,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 8_000,
   });
+  pool.on('error', () => undefined);
+  return pool;
 }
 
 let cachedPool: Pool | null = null;

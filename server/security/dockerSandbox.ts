@@ -34,7 +34,7 @@ export async function runInDockerSandbox(
   containerCommand: string[],
   timeoutMs = 30_000,
 ): Promise<IsolatedRunResult> {
-  const image = process.env.SANDBOX_IMAGE || 'codewhale-sandbox:latest';
+  const image = process.env.SANDBOX_IMAGE || 'codecherry-sandbox:latest';
   const args = [
     'run',
     '--rm',

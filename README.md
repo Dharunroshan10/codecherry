@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="public/codewhale-logo.png" alt="CodeWhale logo" width="96" height="96" />
+  <img src="public/codecherry-logo.png" alt="CodeCherry logo" width="96" height="96" />
 </p>
 
-<h1 align="center">CodeWhale</h1>
+<h1 align="center">CodeCherry</h1>
 
 <p align="center">
   <strong>AI Code &amp; Security Auditor with Blast Radius Graphs, Semantic Stacks, Fix Prompts for AI Agents, and Automated GitHub PR Reviews.</strong>
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#why-codewhale-comparison-with-coderabbit--codeant-ai">Comparison</a> &middot;
+  <a href="#why-codecherry-comparison-with-coderabbit--codeant-ai">Comparison</a> &middot;
   <a href="#system-architecture">Architecture</a> &middot;
   <a href="#queue-topology--llm-gateway">Queue Topology</a> &middot;
   <a href="#github-pr-automation-flow">GitHub PR Flow</a> &middot;
@@ -31,21 +31,21 @@
 
 ---
 
-CodeWhale scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
+CodeCherry scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
 
 <p align="center">
-  <img src="docs/screenshots/report-architecture.png" alt="CodeWhale live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
+  <img src="docs/screenshots/report-architecture.png" alt="CodeCherry live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
   <br />
-  <sub>Live CodeWhale report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
+  <sub>Live CodeCherry report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
 </p>
 
 ---
 
-## Why CodeWhale? (Comparison with CodeRabbit & CodeAnt AI)
+## Why CodeCherry? (Comparison with CodeRabbit & CodeAnt AI)
 
-**CodeRabbit** and **CodeAnt AI** are built primarily for engineering teams managing pull requests and CI pipelines inside enterprise DevSecOps workflows. **CodeWhale** is built from the ground up for **AI-assisted founders** (Lovable, Bolt, Replit, Cursor) and lean product teams who need an instant, zero-jargon security scorecard, live-app verification, and **copy-pasteable prompts to fix issues safely** without paying per-seat engineering team pricing or dumping entire repos into LLMs.
+**CodeRabbit** and **CodeAnt AI** are built primarily for engineering teams managing pull requests and CI pipelines inside enterprise DevSecOps workflows. **CodeCherry** is built from the ground up for **AI-assisted founders** (Lovable, Bolt, Replit, Cursor) and lean product teams who need an instant, zero-jargon security scorecard, live-app verification, and **copy-pasteable prompts to fix issues safely** without paying per-seat engineering team pricing or dumping entire repos into LLMs.
 
-| Capability | **CodeWhale** | **CodeRabbit** | **CodeAnt AI** |
+| Capability | **CodeCherry** | **CodeRabbit** | **CodeAnt AI** |
 | --- | --- | --- | --- |
 | **Primary Audience** | Non-technical / AI-first founders & solo builders (plus dev teams) | Software engineering teams reviewing daily PRs | Engineering & DevSecOps orgs standardizing AppSec + quality |
 | **How You Start a Scan** | **Upload folder / `.zip`, paste a Live URL, paste a public repo, or connect GitHub PRs** (chat-first UI, no mandatory IDE setup) | Connect Git provider PRs (GitHub, GitLab, Bitbucket, Azure DevOps) + CLI / IDE | Connect Git provider PRs & CI/CD pipelines + IDE / CLI |
@@ -62,13 +62,13 @@ CodeWhale scans **1,000+ file repositories**, **uploaded `.zip`/folder archives*
 
 ### Key Differentiators at a Glance
 
-- **Built for owners who direct AI builders, not just senior PR reviewers:** Instead of leaving terse developer diff comments or raw Semgrep SARIF logs, CodeWhale gives every bug a business-risk sentence, downstream Blast Radius count, and a tool-specific **Prompt for AI Agents** ready to paste straight into Lovable, Cursor, Bolt, Replit, Antigravity, or Claude Code.
-- **Static + Live URL correlation in one scan:** Neither CodeRabbit nor CodeAnt probes your live deployed app URL out of the box; CodeWhale crawls your running site for missing CSP/CORS, leaked frontend secrets, source maps, and open Supabase/PostgREST tables and links runtime exposures directly to source files.
+- **Built for owners who direct AI builders, not just senior PR reviewers:** Instead of leaving terse developer diff comments or raw Semgrep SARIF logs, CodeCherry gives every bug a business-risk sentence, downstream Blast Radius count, and a tool-specific **Prompt for AI Agents** ready to paste straight into Lovable, Cursor, Bolt, Replit, Antigravity, or Claude Code.
+- **Static + Live URL correlation in one scan:** Neither CodeRabbit nor CodeAnt probes your live deployed app URL out of the box; CodeCherry crawls your running site for missing CSP/CORS, leaked frontend secrets, source maps, and open Supabase/PostgREST tables and links runtime exposures directly to source files.
 - **Verifiable `$0` Layer 1 before spending a single AI token:** Free-tier users still get real deterministic security findings, AST Blast Radius, AI Slop detection, and a 0–100 Safety Score without burning LLM API credits. When AI review runs, a **cross-family Pass C Judge** (e.g., NVIDIA NIM verifying Google Gemini) drops ungrounded findings and hallucinations programmatically.
 
 ### When to Choose Which
 
-- **Choose CodeWhale** when you built an app with Lovable, Bolt, Replit, or Cursor (or run a lean product team), want both **repo/zip audits and live-URL security probing** from one chat/report workspace, need **copy-paste AI fix prompts** and cross-family anti-hallucination guarantees, or want a **self-hostable engine** with Gemini-to-NVIDIA failover.
+- **Choose CodeCherry** when you built an app with Lovable, Bolt, Replit, or Cursor (or run a lean product team), want both **repo/zip audits and live-URL security probing** from one chat/report workspace, need **copy-paste AI fix prompts** and cross-family anti-hallucination guarantees, or want a **self-hostable engine** with Gemini-to-NVIDIA failover.
 - **Choose CodeRabbit** when you run an active engineering team primarily inside GitHub/GitLab/Bitbucket PRs and want deep conversational PR walkthroughs, IDE CLI reviews, and enterprise CodeRabbit Secure PR gating.
 - **Choose CodeAnt AI** when a multi-team organization needs unified PR reviews alongside strict org-wide **Infrastructure-as-Code (Terraform/K8s) scanning, SBOM generation, Jira/Linear SLA dashboards, and SOC 2 / HIPAA compliance reporting**.
 
@@ -290,7 +290,7 @@ flowchart LR
 
 ## Database Schema & Migrations
 
-Embedded SQLite initializes automatically under `.codewhale-data/`. For PostgreSQL / Supabase deployments, apply the migrations in order:
+Embedded SQLite initializes automatically under `.codecherry-data/`. For PostgreSQL / Supabase deployments, apply the migrations in order:
 
 | Migration | Contents |
 | --- | --- |
@@ -320,7 +320,7 @@ npm install
 cp .env.example .env
 ```
 
-Without Redis, Postgres, or LLM keys, CodeWhale still runs end-to-end using embedded SQLite storage, the 4-lane async queue, hybrid BM25+vector search, deterministic static/AST/AI-Slop scanning, and surgical prompt synthesis.
+Without Redis, Postgres, or LLM keys, CodeCherry still runs end-to-end using embedded SQLite storage, the 4-lane async queue, hybrid BM25+vector search, deterministic static/AST/AI-Slop scanning, and surgical prompt synthesis.
 
 ### 2. Run Engine + Frontend
 
@@ -342,7 +342,7 @@ npm run dev            # Vite dev server (proxies /api -> 127.0.0.1:4174)
 docker compose up -d redis postgres
 ```
 
-Set `REDIS_URL=redis://127.0.0.1:6379` and `DATABASE_URL=postgres://codewhale:codewhale_dev_change_me@127.0.0.1:5432/codewhale` in `.env` to enable distributed BullMQ queues and pgvector indexing.
+Set `REDIS_URL=redis://127.0.0.1:6379` and `DATABASE_URL=postgres://codecherry:codecherry_dev_change_me@127.0.0.1:5432/codecherry` in `.env` to enable distributed BullMQ queues and pgvector indexing.
 
 ### 4. GitHub App PR Automation
 

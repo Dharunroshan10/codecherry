@@ -23,6 +23,7 @@ const VENDORED_DIRS = new Set([
   '.venv',
   'venv',
   'target',
+  '.codecherry-data',
   '.codewhale-data',
   '.secondread-data',
   '.cache',

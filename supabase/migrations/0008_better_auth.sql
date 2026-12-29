@@ -1,4 +1,4 @@
--- CodeWhale Migration 0008: Better Auth core tables (server-side pg Pool only)
+-- CodeCherry Migration 0008: Better Auth core tables (server-side pg Pool only)
 -- RLS enabled with zero anon/authenticated policies so auth tables are never exposed via Supabase Data API.
 
 CREATE TABLE IF NOT EXISTS "user" (

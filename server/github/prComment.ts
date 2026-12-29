@@ -1,6 +1,6 @@
 import type { NormalizedFinding, SemanticStackName, SeverityLevel } from '../types.ts';
 
-export const PR_SUMMARY_MARKER = '<!-- codewhale:pr-summary -->';
+export const PR_SUMMARY_MARKER = '<!-- codecherry:pr-summary -->';
 const MAX_COMMENT_CHARS = 60_000;
 const MAX_DETAILED_FINDINGS = 25;
 
@@ -100,7 +100,7 @@ export function buildPrSummaryMarkdown(input: PrSummaryInput): string {
 
   const lines: string[] = [];
   lines.push(PR_SUMMARY_MARKER);
-  lines.push('## CodeWhale Security Audit');
+  lines.push('## CodeCherry Security Audit');
   lines.push('');
   lines.push(`${badge} **Merge Risk Score: ${input.riskScore}/100 (${label})** · **Blast Radius: ${input.blastRadiusFiles.length} downstream file${input.blastRadiusFiles.length === 1 ? '' : 's'}**`);
   lines.push('');

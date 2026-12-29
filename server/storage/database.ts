@@ -27,7 +27,7 @@ export class AuditDatabase {
   public readonly dbPath: string;
 
   constructor(customPath?: string) {
-    const defaultDir = path.resolve(process.cwd(), '.codewhale-data');
+    const defaultDir = path.resolve(process.cwd(), '.codecherry-data');
     if (!customPath) {
       fs.mkdirSync(defaultDir, { recursive: true });
     }

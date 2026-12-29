@@ -1,4 +1,4 @@
--- CodeWhale Migration 0009: Serverless Audit Persistence (Vercel + Express shared Postgres store)
+-- CodeCherry Migration 0009: Serverless Audit Persistence (Vercel + Express shared Postgres store)
 -- RLS enabled with zero anon/authenticated policies so audit records are strictly server-only via pg.Pool.
 
 CREATE TABLE IF NOT EXISTS serverless_audits (

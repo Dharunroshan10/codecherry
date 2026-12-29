@@ -55,7 +55,7 @@ const SHOWCASE_SCENES: ShowcaseScene[] = [
   {
     id: 'whale',
     chapter: 'Scorecard',
-    tag: '02 · CodeWhale Security Scorecard',
+    tag: '02 · CodeCherry Security Scorecard',
     title: '0–100 score & ranked fix prompts',
     subtitle: 'Catches leaked keys, SQLi, and open RLS rules — explained in plain English.',
     file: 'api/users.ts · Critical · Est. fix $60',
@@ -105,7 +105,7 @@ const SHOWCASE_SCENES: ShowcaseScene[] = [
     lines: [
       { kind: 'add', ln: 'CSP', text: '+ X-Frame-Options: DENY · X-Content-Type-Options: nosniff' },
       { kind: 'add', ln: 'KEY', text: '+ 0 client secrets exposed across 14 JS chunks' },
-      { kind: 'meta', ln: 'PR', text: 'CodeWhale Bot posted 1 updated summary · Ready to merge' },
+      { kind: 'meta', ln: 'PR', text: 'CodeCherry Bot posted 1 updated summary · Ready to merge' },
     ],
   },
 ];
@@ -273,7 +273,7 @@ export function LoginPage({
   const currentScene = SHOWCASE_SCENES[activeScene] ?? SHOWCASE_SCENES[0];
 
   return (
-    <div className="login-shell" role="main" aria-label="Sign in to CodeWhale">
+    <div className="login-shell" role="main" aria-label="Sign in to CodeCherry">
       <div className="login-frame">
         {/* Left column: Full-height minimalist monochrome auth form */}
         <section className="login-left" aria-label="Account credentials">
@@ -327,7 +327,7 @@ export function LoginPage({
                     id="cw-auth-email"
                     type="email"
                     autoComplete="email"
-                    placeholder="hello@codewhale.app"
+                    placeholder="hello@codecherry.app"
                     className="login-input"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -473,7 +473,7 @@ export function LoginPage({
         </section>
 
         {/* Right column: Full-height 5-formation spring morph canvas + live synchronized code-diff showcase */}
-        <section className="login-right" aria-label="CodeWhale live capabilities">
+        <section className="login-right" aria-label="CodeCherry live capabilities">
           <LoginDotMorphCanvas activeScene={activeScene} />
           <div className="login-right__vignette" aria-hidden="true" />
 

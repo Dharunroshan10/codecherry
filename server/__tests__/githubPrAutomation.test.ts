@@ -60,7 +60,7 @@ describe('GitHub App PR Automation (webhooks, dedup, idempotent comments, Check 
       delete process.env[k];
     }
 
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codewhale-gh-test-'));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codecherry-gh-test-'));
 
     // Spin up local fake GitHub API
     ghServer = http.createServer(async (req, res) => {

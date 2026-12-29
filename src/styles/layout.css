@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CodeWhale — Top-Down Apple Shine, Fade Typography, Green Folder Hover,
+   CodeCherry — Top-Down Apple Shine, Fade Typography, Green Folder Hover,
    Animated Upload Progress, Interactive Chat Chips & CodeRabbit Findings.
    ========================================================================== */
 
@@ -110,7 +110,7 @@
 }
 
 /* ---- Brand Mark (shifts accent color dynamically per hovered source) ---- */
-/* ---- CodeWhale Logo Mark (Bare Transparent Whale — Zero Outline/Box) ---- */
+/* ---- CodeCherry Logo Mark (Bare Transparent Cherry — Zero Outline/Box) ---- */
 .brand-mark {
   display: block;
   object-fit: contain;

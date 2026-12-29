@@ -124,7 +124,7 @@ export function WorkspaceModals({
         {active === 'repo' && (
           <form className="modal-body" onSubmit={handleRepoSubmit}>
             <p className="modal-desc">
-              Paste any public GitHub repository URL. CodeWhale reads the file tree directly from GitHub and scans up to 35 priority files (SQL migrations, auth, webhooks, and source code) locally in your browser. Private repo? Use <strong>Choose folder</strong> instead — zero sign-in needed.
+              Paste any public GitHub repository URL. CodeCherry reads the file tree directly from GitHub and scans up to 35 priority files (SQL migrations, auth, webhooks, and source code) locally in your browser. Private repo? Use <strong>Choose folder</strong> instead — zero sign-in needed.
             </p>
             <div>
               <label htmlFor="repo-url-input" className="field-label">
@@ -228,7 +228,7 @@ export function WorkspaceModals({
                 className="field-input"
                 value={ownershipToken}
                 onChange={(e) => setOwnershipToken(e.target.value)}
-                placeholder="Matches /.well-known/codewhale-verify.txt"
+                placeholder="Matches /.well-known/codecherry-verify.txt"
               />
             </div>
             <div>

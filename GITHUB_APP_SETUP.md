@@ -1,13 +1,13 @@
-# GitHub App Setup Guide (CodeWhale PR Automation)
+# GitHub App Setup Guide (CodeCherry PR Automation)
 
-CodeWhale automates Pull Request security audits through a **GitHub App** with HMAC-verified webhooks, idempotent summary comments, inline review comments, and Check Runs.
+CodeCherry automates Pull Request security audits through a **GitHub App** with HMAC-verified webhooks, idempotent summary comments, inline review comments, and Check Runs.
 
 ## 1. Create the GitHub App
 
 1. Go to **GitHub Settings → Developer settings → GitHub Apps → New GitHub App** (or your Organization's Developer settings).
 2. Set:
-   - **GitHub App name**: e.g. `codewhale-audit` (or your org name).
-   - **Homepage URL**: your deployed CodeWhale URL.
+   - **GitHub App name**: e.g. `codecherry-audit` (or your org name).
+   - **Homepage URL**: your deployed CodeCherry URL.
    - **Webhook URL**: `https://<your-public-host>/api/webhooks/github`
    - **Webhook secret**: generate a strong random secret (`openssl rand -hex 32`).
    - **Active**: checked.
@@ -61,7 +61,7 @@ Apply [0005_github_app_pr_automation.sql](supabase/migrations/0005_github_app_pr
 
 1. Visit https://smee.io and click **Start a new channel**.
 2. Set the GitHub App's **Webhook URL** to your smee channel URL.
-3. Start CodeWhale's engine:
+3. Start CodeCherry's engine:
    ```bash
    npm run server:start
    ```
@@ -84,7 +84,7 @@ Set the GitHub App's **Webhook URL** to `https://<subdomain>.ngrok-free.app/api/
 2. Open a Pull Request modifying a code file.
 3. Verify:
    - `POST /api/webhooks/github` returns `202 Accepted` within 3 seconds.
-   - A **CodeWhale Security Audit** Check Run appears on the PR.
+   - A **CodeCherry Security Audit** Check Run appears on the PR.
    - One summary comment is posted with the **Merge Risk Score** badge, **Blast Radius**, **Semantic Stack** grouping, and collapsible **Prompt for AI Agents** blocks.
    - Pushing a new commit **updates that same summary comment in place** rather than posting a duplicate.
    - `GET /api/github/runs` and `GET /api/github/installations` reflect the live DB rows.

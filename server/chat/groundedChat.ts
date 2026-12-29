@@ -65,7 +65,7 @@ export async function answerGroundedChatFromReport(params: {
           timeoutMs: 14_000,
           temperature: 0.2,
           system:
-            'You are CodeWhale, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
+            'You are CodeCherry, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
           prompt: question,
         });
         return {
@@ -150,7 +150,7 @@ export async function answerGroundedChatFromReport(params: {
         timeoutMs: 18_000,
         temperature: 0.15,
         system:
-          'You are CodeWhale, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.',
+          'You are CodeCherry, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.',
         prompt: JSON.stringify({
           question,
           repo: report.sourceLabel,

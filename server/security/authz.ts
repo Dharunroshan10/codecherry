@@ -6,7 +6,7 @@ import type { AuditDatabase } from '../storage/database.ts';
 import type { AuditReport } from '../types.ts';
 import { safeFetch } from './ssrfGuard.ts';
 
-export const SESSION_COOKIE_NAME = 'codewhale_session';
+export const SESSION_COOKIE_NAME = 'codecherry_session';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -235,7 +235,7 @@ export async function requireAuthUser(req: Request): Promise<AuthenticatedUser> 
     }
   }
 
-  // 2. Verify signed CodeWhale HttpOnly session cookie
+  // 2. Verify signed CodeCherry HttpOnly session cookie
   const sessionCookie = cookies[SESSION_COOKIE_NAME];
   if (sessionCookie) {
     const cookieUser = verifyAuthJwt(sessionCookie);
