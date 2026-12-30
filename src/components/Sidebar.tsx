@@ -24,6 +24,7 @@ interface SidebarProps {
   activeSessionId: string | null;
   collapsed: boolean;
   userAccount?: SidebarUserAccount | null;
+  isSubscribed?: boolean;
   onCollapse: () => void;
   onNewScan: () => void;
   onSelectSession: (id: string) => void;
@@ -46,6 +47,7 @@ export function Sidebar({
   activeSessionId,
   collapsed,
   userAccount = null,
+  isSubscribed = false,
   onCollapse,
   onNewScan,
   onSelectSession,
@@ -183,7 +185,28 @@ export function Sidebar({
                   </span>
                 )}
                 <div className="sidebar__account-meta">
-                  <span className="sidebar__account-name">{userAccount.name}</span>
+                  <span
+                    className="sidebar__account-name"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <span>{userAccount.name}</span>
+                    {isSubscribed && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
+                          padding: '1px 6px',
+                          borderRadius: 999,
+                          color: 'var(--accent-green)',
+                          background: 'var(--accent-green-soft)',
+                          border: '1px solid var(--accent-green-border)',
+                        }}
+                      >
+                        PRO
+                      </span>
+                    )}
+                  </span>
                   {userAccount.email && (
                     <span className="sidebar__account-email">{userAccount.email}</span>
                   )}

@@ -1226,6 +1226,9 @@ export function App() {
         activeSessionId={activeSessionId}
         collapsed={sidebarCollapsed}
         userAccount={userProfile}
+        isSubscribed={Boolean(
+          wallet && (wallet.plan === 'pro_monthly' || wallet.subscriptionStatus === 'active'),
+        )}
         onCollapse={() => setSidebarCollapsed(true)}
         onNewScan={handleNewScan}
         onSelectSession={(id) => {

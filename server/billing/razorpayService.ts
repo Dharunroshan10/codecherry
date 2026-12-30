@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   BILLING_PLANS,
+  formatInrFromPaise,
   getBillingPlan,
   isPurchasableOrderPlan,
   type PlanKey,
@@ -241,8 +242,10 @@ export async function handleRazorpayWebhookEvent(params: {
   eventIdHeader?: string | undefined | null;
   webhookSecret?: string;
   walletStore?: WalletStoreInterface;
+  alertDispatcher?: AdminAlertDispatcher;
 }): Promise<RazorpayWebhookOutcome> {
   const walletStore = params.walletStore ?? defaultWalletStore;
+  const alertDispatcher = params.alertDispatcher ?? defaultAdminAlertDispatcher;
 
   const valid = verifyRazorpayWebhookSignature({
     rawBody: params.rawBody,
@@ -337,6 +340,20 @@ export async function handleRazorpayWebhookEvent(params: {
       duplicate: granted.duplicate,
     });
 
+    if (!granted.duplicate) {
+      const contact = await walletStore.getUserContactById?.(userId).catch(() => null);
+      const who = contact?.email
+        ? `${contact.name ? `${contact.name} (${contact.email})` : contact.email}`
+        : userId;
+      void alertDispatcher.send({
+        dedupKey: `new_payment_${paymentId}`,
+        severity: 'INFO',
+        title: `New CodeCherry Payment (${plan.name})`,
+        message: `${who} purchased ${plan.name} for ${formatInrFromPaise(amountPaise, true)} (payment: ${paymentId}).`,
+        metadata: { userId, email: contact?.email ?? null, planKey: plan.key, amountPaise, paymentId },
+      });
+    }
+
     return {
       statusCode: 200,
       body: {
@@ -387,6 +404,28 @@ export async function handleRazorpayWebhookEvent(params: {
       budgetPaise: plan.aiBudgetPaiseGranted,
       periodEnd: periodEndIso,
     });
+
+    if (!granted.duplicate) {
+      const contact = await walletStore.getUserContactById?.(userId).catch(() => null);
+      const who = contact?.email
+        ? `${contact.name ? `${contact.name} (${contact.email})` : contact.email}`
+        : userId;
+      void alertDispatcher.send({
+        dedupKey: `new_subscriber_${paymentId}`,
+        severity: 'INFO',
+        title: 'New CodeCherry Pro Subscriber!',
+        message: `${who} subscribed to ${plan.name} (${formatInrFromPaise(amountPaise, true)}/mo). Subscription: ${subscriptionId || 'n/a'} · Payment: ${paymentId}.`,
+        metadata: {
+          userId,
+          email: contact?.email ?? null,
+          planKey: plan.key,
+          amountPaise,
+          subscriptionId: subscriptionId || null,
+          paymentId,
+          periodEnd: periodEndIso,
+        },
+      });
+    }
 
     return {
       statusCode: 200,

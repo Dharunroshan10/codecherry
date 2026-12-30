@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  CreditCard,
+  Crown,
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Zap,
 } from 'lucide-react';
 import {
   BILLING_PLANS,
@@ -15,7 +14,6 @@ import {
   type PurchasablePlanKey,
 } from '../lib/billing/plans';
 import {
-  createRazorpayOrder,
   createRazorpaySubscription,
   fetchWalletSummary,
   type WalletApiSummary,
@@ -79,6 +77,12 @@ export function BillingView({
     highlightNotice ? { kind: 'info', text: highlightNotice } : null,
   );
 
+  const isSubscribed = Boolean(
+    isAuthenticated &&
+      wallet &&
+      (wallet.plan === 'pro_monthly' || wallet.subscriptionStatus === 'active'),
+  );
+
   useEffect(() => {
     if (!isAuthenticated) return;
     void fetchWalletSummary().then((w) => {
@@ -90,18 +94,23 @@ export function BillingView({
     setPolling(true);
     setBanner({
       kind: 'info',
-      text: 'Payment captured — confirming webhook credit grant in your CodeCherry wallet...',
+      text: 'Payment captured — activating your Pro subscription and adding credits to your CodeCherry wallet...',
     });
     for (let attempt = 0; attempt < 12; attempt++) {
       await new Promise((r) => setTimeout(r, 2000));
       const fresh = await fetchWalletSummary();
       if (fresh) {
         onWalletUpdated(fresh);
-        if (fresh.scansAvailable > prevScans || fresh.chatsAvailable > prevChats) {
+        if (
+          fresh.plan === 'pro_monthly' ||
+          fresh.subscriptionStatus === 'active' ||
+          fresh.scansAvailable > prevScans ||
+          fresh.chatsAvailable > prevChats
+        ) {
           setPolling(false);
           setBanner({
             kind: 'success',
-            text: `Credits added! You now have ${fresh.scansAvailable} AI scans and ${fresh.chatsAvailable} AI chat replies available.`,
+            text: `You're subscribed to CodeCherry Pro! ${fresh.scansAvailable} AI scans and ${fresh.chatsAvailable} AI chats are ready.`,
           });
           return;
         }
@@ -110,17 +119,17 @@ export function BillingView({
     setPolling(false);
     setBanner({
       kind: 'info',
-      text: 'Payment submitted. Razorpay webhook settlement may take a few seconds — click Refresh Wallet if credits have not appeared yet.',
+      text: 'Payment submitted. Razorpay webhook confirmation may take a few seconds — click Refresh Wallet if your Pro badge has not appeared yet.',
     });
   }
 
-  async function handleCheckout(planKey: PurchasablePlanKey) {
+  async function handleSubscribePro() {
     if (!isAuthenticated && onRequireAuth) {
       onRequireAuth();
       return;
     }
 
-    setBusyPlan(planKey);
+    setBusyPlan('pro_monthly');
     setBanner(null);
 
     try {
@@ -133,50 +142,25 @@ export function BillingView({
       }
 
       const publicKey = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      const sub = await createRazorpaySubscription();
+      const keyId = sub.keyId || publicKey;
+      if (!keyId) throw new Error('Razorpay public key is not configured.');
 
-      if (planKey === 'pro_monthly') {
-        const sub = await createRazorpaySubscription();
-        const keyId = sub.keyId || publicKey;
-        if (!keyId) throw new Error('Razorpay public key is not configured.');
-
-        const rzp = new window.Razorpay({
-          key: keyId,
-          subscription_id: sub.subscriptionId,
-          name: 'CodeCherry',
-          description: `${sub.planName} · ${formatInrFromPaise(sub.amountPaise)}/mo`,
-          prefill: {
-            email: userEmail || undefined,
-            name: userName || undefined,
-          },
-          theme: { color: '#10b981' },
-          handler: () => {
-            void pollWalletForCreditLanding(prevScans, prevChats);
-          },
-        });
-        rzp.open();
-      } else {
-        const order = await createRazorpayOrder(planKey);
-        const keyId = order.keyId || publicKey;
-        if (!keyId) throw new Error('Razorpay public key is not configured.');
-
-        const rzp = new window.Razorpay({
-          key: keyId,
-          amount: order.amountPaise,
-          currency: order.currency,
-          order_id: order.orderId,
-          name: 'CodeCherry',
-          description: `${order.planName} · ${formatInrFromPaise(order.amountPaise)}`,
-          prefill: {
-            email: userEmail || undefined,
-            name: userName || undefined,
-          },
-          theme: { color: '#10b981' },
-          handler: () => {
-            void pollWalletForCreditLanding(prevScans, prevChats);
-          },
-        });
-        rzp.open();
-      }
+      const rzp = new window.Razorpay({
+        key: keyId,
+        subscription_id: sub.subscriptionId,
+        name: 'CodeCherry',
+        description: `${sub.planName} · ${formatInrFromPaise(sub.amountPaise)}/mo`,
+        prefill: {
+          email: userEmail || undefined,
+          name: userName || undefined,
+        },
+        theme: { color: '#10b981' },
+        handler: () => {
+          void pollWalletForCreditLanding(prevScans, prevChats);
+        },
+      });
+      rzp.open();
     } catch (err) {
       setBanner({
         kind: 'error',
@@ -187,18 +171,19 @@ export function BillingView({
     }
   }
 
-  const allPlans: PlanKey[] = ['free', 'pro_monthly', 'launch_pass', 'topup_pack'];
+  const twoPlans: PlanKey[] = ['free', 'pro_monthly'];
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 24px 64px', minHeight: '100%' }}>
-      <div style={{ maxWidth: 1120, margin: '0 auto' }}>
+    <div style={{ flex: 1, overflowY: 'auto', padding: '32px 24px 72px', minHeight: '100%' }}>
+      <div style={{ maxWidth: 940, margin: '0 auto' }}>
+        {/* Header Bar */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
-            marginBottom: 26,
+            marginBottom: 32,
             flexWrap: 'wrap',
           }}
         >
@@ -225,6 +210,25 @@ export function BillingView({
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <BrandMark />
               <span style={{ fontWeight: 600, fontSize: 15 }}>CodeCherry</span>
+              {isSubscribed && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '3px 10px',
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    color: 'var(--accent-green)',
+                    background: 'var(--accent-green-soft)',
+                    border: '1px solid var(--accent-green-border)',
+                  }}
+                >
+                  <Crown size={12} />
+                  <span>Subscribed · Pro</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -257,31 +261,32 @@ export function BillingView({
           )}
         </div>
 
-        <div style={{ marginBottom: 28, maxWidth: 680 }}>
+        {/* Hero Heading */}
+        <div style={{ textAlign: 'center', maxWidth: 620, margin: '0 auto 36px' }}>
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              padding: '4px 10px',
+              padding: '5px 12px',
               borderRadius: 999,
               fontSize: 12,
               fontWeight: 500,
               color: 'var(--accent-green)',
               background: 'var(--accent-green-soft)',
               border: '1px solid var(--accent-green-border)',
-              marginBottom: 12,
+              marginBottom: 14,
             }}
           >
             <Sparkles size={13} />
             <span>Simple, transparent INR pricing · Powered by Razorpay</span>
           </div>
-          <h1 style={{ fontSize: 32, fontWeight: 650, letterSpacing: '-0.025em', marginBottom: 8 }}>
-            CodeCherry Pricing & Credits
+          <h1 style={{ fontSize: 36, fontWeight: 650, letterSpacing: '-0.03em', marginBottom: 10 }}>
+            Start free. Go Pro when you ship.
           </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: 14.5, lineHeight: 1.6 }}>
-            Layer 1 deterministic security scans are always free (₹0 AI spend). Upgrade to{' '}
-            <strong style={{ color: 'var(--text-white)' }}>Pro Monthly (₹1,100/month)</strong> or grab a one-time pack for full Layer 2 multi-pass AI audits, grounded fix prompts, and security chat.
+          <p style={{ color: 'var(--text-muted)', fontSize: 15, lineHeight: 1.6 }}>
+            Layer 1 deterministic security scans are always free. Upgrade to{' '}
+            <strong style={{ color: 'var(--text-white)' }}>CodeCherry Pro (₹1,100/month)</strong> for full Layer 2 multi-pass AI audits, unlimited fix prompts, and grounded security chat.
           </p>
         </div>
 
@@ -289,10 +294,10 @@ export function BillingView({
           <div
             role="status"
             style={{
-              marginBottom: 20,
-              padding: '12px 16px',
-              borderRadius: 12,
-              fontSize: 13.5,
+              marginBottom: 24,
+              padding: '13px 18px',
+              borderRadius: 14,
+              fontSize: 14,
               border:
                 banner.kind === 'error'
                   ? '1px solid var(--sev-critical-border)'
@@ -317,57 +322,20 @@ export function BillingView({
           </div>
         )}
 
-        {/* Current Wallet Summary Strip (visible when signed in) */}
-        {isAuthenticated && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
-              gap: 12,
-              marginBottom: 28,
-            }}
-          >
-            {[
-              { label: 'Active Plan', value: (wallet?.plan ?? 'free').replace('_', ' ').toUpperCase() },
-              { label: 'AI Scans Available', value: String(wallet?.scansAvailable ?? 0) },
-              { label: 'Fix Unlocks Available', value: String(wallet?.fixUnlocksAvailable ?? 1) },
-              { label: 'AI Chat Replies', value: String(wallet?.chatsAvailable ?? 3) },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: 14,
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  boxShadow: 'var(--rim-top)',
-                }}
-              >
-                <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginBottom: 4 }}>
-                  {stat.label}
-                </div>
-                <div style={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-                  {stat.value}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* 4-Card Pricing Grid */}
+        {/* Two Big Pricing Cards */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(245px, 1fr))',
-            gap: 16,
+            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+            gap: 24,
+            alignItems: 'stretch',
           }}
         >
-          {allPlans.map((key) => {
+          {twoPlans.map((key) => {
             const plan = BILLING_PLANS[key];
             const isFree = key === 'free';
-            const isHighlighted = Boolean(plan.highlighted);
-            const isLoading = busyPlan === key;
-            const isCurrentFree = isFree && isAuthenticated && (wallet?.plan ?? 'free') === 'free';
+            const isPro = key === 'pro_monthly';
+            const isLoading = busyPlan === 'pro_monthly' && isPro;
 
             return (
               <section
@@ -376,13 +344,18 @@ export function BillingView({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  padding: 22,
-                  borderRadius: 18,
-                  background: isHighlighted ? 'var(--bg-surface-elevated)' : 'var(--bg-surface)',
-                  border: isHighlighted
+                  padding: '34px 32px',
+                  borderRadius: 22,
+                  minHeight: 460,
+                  background: isPro
+                    ? 'linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 20, 25, 0.96) 36%)'
+                    : 'var(--bg-surface)',
+                  border: isPro
                     ? '1.5px solid var(--accent-green-border)'
                     : '1px solid var(--border-default)',
-                  boxShadow: 'var(--rim-top)',
+                  boxShadow: isPro
+                    ? '0 24px 64px rgba(0, 0, 0, 0.45), var(--rim-top-strong)'
+                    : '0 16px 40px rgba(0, 0, 0, 0.3), var(--rim-top)',
                 }}
               >
                 <div>
@@ -391,17 +364,38 @@ export function BillingView({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: 8,
-                      marginBottom: 10,
+                      gap: 10,
+                      marginBottom: 12,
                     }}
                   >
-                    <span style={{ fontSize: 17, fontWeight: 600 }}>{plan.name}</span>
-                    {isHighlighted && (
+                    <span style={{ fontSize: 22, fontWeight: 650, letterSpacing: '-0.015em' }}>
+                      {isFree ? 'Free' : 'CodeCherry Pro'}
+                    </span>
+
+                    {isPro && isSubscribed ? (
                       <span
                         style={{
-                          fontSize: 11,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 12,
+                          fontWeight: 650,
+                          padding: '5px 12px',
+                          borderRadius: 999,
+                          background: 'var(--accent-green-soft)',
+                          color: 'var(--accent-green)',
+                          border: '1px solid var(--accent-green-border)',
+                        }}
+                      >
+                        <Crown size={13} />
+                        <span>Subscribed</span>
+                      </span>
+                    ) : isPro ? (
+                      <span
+                        style={{
+                          fontSize: 12,
                           fontWeight: 600,
-                          padding: '3px 9px',
+                          padding: '5px 12px',
                           borderRadius: 999,
                           background: 'var(--accent-green-soft)',
                           color: 'var(--accent-green)',
@@ -410,102 +404,157 @@ export function BillingView({
                       >
                         Most Popular
                       </span>
-                    )}
+                    ) : isAuthenticated && !isSubscribed ? (
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 500,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          background: 'rgba(255, 255, 255, 0.06)',
+                          color: 'var(--text-muted)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        Current Plan
+                      </span>
+                    ) : null}
                   </div>
 
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)', minHeight: 40, marginBottom: 16 }}>
+                  <p style={{ fontSize: 14.5, color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 24 }}>
                     {plan.tagline}
                   </p>
 
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 18 }}>
-                    <span style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em' }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 26 }}>
+                    <span style={{ fontSize: 44, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1 }}>
                       {formatInrFromPaise(plan.pricePaise)}
                     </span>
-                    <span style={{ fontSize: 13, color: 'var(--text-dim)' }}>{plan.intervalLabel}</span>
+                    <span style={{ fontSize: 15, color: 'var(--text-dim)' }}>
+                      {plan.intervalLabel}
+                    </span>
                   </div>
 
-                  <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 22px', display: 'grid', gap: 9 }}>
+                  <div
+                    style={{
+                      height: 1,
+                      background: 'var(--border-subtle)',
+                      marginBottom: 22,
+                    }}
+                  />
+
+                  <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 28px', display: 'grid', gap: 13 }}>
                     {plan.features.map((feat) => (
                       <li
                         key={feat}
                         style={{
                           display: 'flex',
                           alignItems: 'flex-start',
-                          gap: 8,
-                          fontSize: 13,
+                          gap: 10,
+                          fontSize: 14.5,
                           color: 'var(--text-body)',
+                          lineHeight: 1.45,
                         }}
                       >
-                        <Check size={15} style={{ color: 'var(--accent-green)', flexShrink: 0, marginTop: 2 }} />
+                        <Check
+                          size={17}
+                          style={{ color: 'var(--accent-green)', flexShrink: 0, marginTop: 2 }}
+                        />
                         <span>{feat}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
 
-                {isFree ? (
-                  <button
-                    type="button"
-                    onClick={onBack}
-                    style={{
-                      width: '100%',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 8,
-                      padding: '11px 16px',
-                      borderRadius: 11,
-                      border: '1px solid var(--border-default)',
-                      background: 'transparent',
-                      color: 'var(--text-primary)',
-                      fontWeight: 600,
-                      fontSize: 13.5,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <span>{isCurrentFree ? 'Current Plan' : 'Start Free'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busyPlan !== null}
-                    onClick={() => void handleCheckout(key)}
-                    style={{
-                      width: '100%',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 8,
-                      padding: '11px 16px',
-                      borderRadius: 11,
-                      border: isHighlighted ? 'none' : '1px solid var(--border-strong)',
-                      background: isHighlighted ? 'var(--btn-primary-bg)' : 'var(--bg-surface-elevated)',
-                      color: isHighlighted ? 'var(--btn-primary-text)' : 'var(--text-white)',
-                      fontWeight: 600,
-                      fontSize: 13.5,
-                      cursor: busyPlan !== null ? 'wait' : 'pointer',
-                    }}
-                  >
-                    {key === 'pro_monthly' ? (
-                      <Sparkles size={15} />
-                    ) : key === 'topup_pack' ? (
-                      <Zap size={15} />
-                    ) : (
-                      <CreditCard size={15} />
-                    )}
-                    <span>
-                      {isLoading
-                        ? 'Opening Razorpay...'
-                        : !isAuthenticated
-                          ? key === 'pro_monthly'
-                            ? 'Sign in to Subscribe (₹1,100/mo)'
-                            : `Sign in to Buy ${plan.name}`
-                          : key === 'pro_monthly'
-                            ? 'Subscribe · ₹1,100/mo'
-                            : `Buy ${plan.name}`}
-                    </span>
-                  </button>
-                )}
+                <div>
+                  {isFree ? (
+                    <button
+                      type="button"
+                      onClick={onBack}
+                      style={{
+                        width: '100%',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        padding: '14px 18px',
+                        borderRadius: 12,
+                        border: '1px solid var(--border-default)',
+                        background: 'transparent',
+                        color: 'var(--text-primary)',
+                        fontWeight: 600,
+                        fontSize: 14.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span>{isAuthenticated ? 'Continue on Free' : 'Get Started Free'}</span>
+                    </button>
+                  ) : isSubscribed ? (
+                    <div
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '100%',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          padding: '14px 18px',
+                          borderRadius: 12,
+                          border: '1px solid var(--accent-green-border)',
+                          background: 'var(--accent-green-soft)',
+                          color: 'var(--accent-green)',
+                          fontWeight: 650,
+                          fontSize: 14.5,
+                        }}
+                      >
+                        <Crown size={16} />
+                        <span>Subscribed · Active Pro Plan</span>
+                      </div>
+                      {wallet?.currentPeriodEnd && (
+                        <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+                          Renews {new Date(wallet.currentPeriodEnd).toLocaleDateString('en-IN')} · {wallet.scansAvailable} scans &amp; {wallet.chatsAvailable} chats left
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyPlan !== null}
+                      onClick={() => void handleSubscribePro()}
+                      style={{
+                        width: '100%',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        padding: '14px 18px',
+                        borderRadius: 12,
+                        border: 'none',
+                        background: 'var(--btn-primary-bg)',
+                        color: 'var(--btn-primary-text)',
+                        fontWeight: 650,
+                        fontSize: 15,
+                        cursor: busyPlan !== null ? 'wait' : 'pointer',
+                      }}
+                    >
+                      <Sparkles size={16} />
+                      <span>
+                        {isLoading
+                          ? 'Opening Razorpay...'
+                          : !isAuthenticated
+                            ? 'Sign in to Subscribe · ₹1,100/mo'
+                            : 'Subscribe to Pro · ₹1,100/mo'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </section>
             );
           })}
@@ -513,21 +562,21 @@ export function BillingView({
 
         <div
           style={{
-            marginTop: 24,
-            padding: '14px 18px',
+            marginTop: 28,
+            padding: '15px 20px',
             borderRadius: 14,
             border: '1px solid var(--border-subtle)',
             background: 'var(--bg-surface)',
             display: 'flex',
             alignItems: 'center',
             gap: 10,
-            fontSize: 12.5,
+            fontSize: 13,
             color: 'var(--text-muted)',
           }}
         >
-          <ShieldCheck size={17} style={{ color: 'var(--accent-green)', flexShrink: 0 }} />
+          <ShieldCheck size={18} style={{ color: 'var(--accent-green)', flexShrink: 0 }} />
           <span>
-            Zero credit loss guarantee: credits are atomically held before AI runs and automatically released if an upstream AI provider error occurs. All Razorpay payments are verified server-side via HMAC-SHA256 webhooks.
+            Zero credit loss guarantee: credits are atomically held before AI runs and automatically released if an upstream AI provider error occurs. All Razorpay subscriptions are verified server-side via HMAC-SHA256 webhooks.
           </span>
         </div>
       </div>

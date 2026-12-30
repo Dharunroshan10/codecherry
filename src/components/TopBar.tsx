@@ -1,4 +1,4 @@
-import { BarChart3, PanelLeftOpen, Plus, Wallet } from 'lucide-react';
+import { BarChart3, Crown, PanelLeftOpen, Plus, Wallet } from 'lucide-react';
 import type { WalletApiSummary } from '../lib/apiClient';
 import type { WorkspaceMode } from '../types/audit';
 
@@ -31,6 +31,9 @@ export function TopBar({
   onOpenAdminMargins,
   onNewScan,
 }: TopBarProps) {
+  const isSubscribed = Boolean(
+    wallet && (wallet.plan === 'pro_monthly' || wallet.subscriptionStatus === 'active'),
+  );
   const planBadge =
     wallet?.plan === 'pro_monthly'
       ? 'Pro'
@@ -83,7 +86,26 @@ export function TopBar({
       </div>
 
       <div className="topbar__right">
-        {onOpenPricing && (
+        {isSubscribed && (
+          <button
+            type="button"
+            className="status-pill"
+            onClick={onOpenPricing ?? onOpenBilling}
+            title="Active CodeCherry Pro subscription"
+            style={{
+              cursor: 'pointer',
+              color: 'var(--accent-green)',
+              background: 'var(--accent-green-soft)',
+              borderColor: 'var(--accent-green-border)',
+              fontWeight: 600,
+            }}
+          >
+            <Crown size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>Subscribed · Pro</span>
+          </button>
+        )}
+
+        {onOpenPricing && !isSubscribed && (
           <button
             type="button"
             className="status-pill"

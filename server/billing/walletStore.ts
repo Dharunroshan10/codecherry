@@ -207,6 +207,7 @@ export interface WalletStoreInterface {
   }>;
   shouldSendLowBalanceAlert(cooldownMinutes?: number): Promise<boolean>;
   markLowBalanceAlertSent(): Promise<void>;
+  getUserContactById?(userId: string): Promise<{ email: string | null; name: string | null } | null>;
 }
 
 function getDatabaseUrl(): string {
@@ -966,6 +967,21 @@ export class PostgresWalletStore implements WalletStoreInterface {
     await pool.query(
       `UPDATE platform_prepay_tracker SET last_alert_sent_at = NOW() WHERE id = 1`,
     );
+  }
+
+  public async getUserContactById(
+    userId: string,
+  ): Promise<{ email: string | null; name: string | null } | null> {
+    try {
+      const pool = this.requirePool();
+      const res = await pool.query<{ email: string | null; name: string | null }>(
+        `SELECT email, name FROM public."user" WHERE id = $1 LIMIT 1`,
+        [userId],
+      );
+      return res.rows[0] ?? null;
+    } catch {
+      return null;
+    }
   }
 }
 
