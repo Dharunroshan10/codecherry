@@ -7,9 +7,8 @@ import {
   createRazorpayOrderForUser,
   createRazorpaySubscriptionForUser,
   handleRazorpayWebhookEvent,
+  handleReconcileCronRequest,
   isAdminUser,
-  runReconciliationJob,
-  verifyCronSecretHeader,
 } from '../server/billing/razorpayService.ts';
 import { defaultWalletStore } from '../server/billing/walletStore.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
@@ -136,7 +135,7 @@ async function resolveSessionUser(
  * - POST /api/billing/create-order
  * - POST /api/billing/create-subscription
  * - POST /api/webhooks/razorpay        (exact raw body HMAC-SHA256 verification)
- * - POST /api/internal/cron/reconcile  (Bearer CRON_SECRET protected)
+ * - GET|POST /api/internal/cron/reconcile (Bearer CRON_SECRET protected)
  * - GET  /api/admin/margins            (ADMIN_USER_IDS protected)
  * - POST /api/admin/prepay-topup       (ADMIN_USER_IDS protected)
  */
@@ -163,18 +162,17 @@ export default async function handler(
       return;
     }
 
-    // 2. Internal Reconciliation Cron (CRON_SECRET Bearer auth)
+    // 2. Internal Reconciliation Cron (GET & POST, CRON_SECRET Bearer auth, fails closed)
     if (
       (method === 'POST' || method === 'GET') &&
       pathname === '/api/internal/cron/reconcile'
     ) {
+      res.setHeader('Cache-Control', 'no-store');
       const authHeader = req.headers.authorization;
-      if (!verifyCronSecretHeader(Array.isArray(authHeader) ? authHeader[0] : authHeader)) {
-        sendJson(res, 401, { error: 'Unauthorized cron request.' });
-        return;
-      }
-      const report = await runReconciliationJob();
-      sendJson(res, 200, report);
+      const outcome = await handleReconcileCronRequest({
+        authHeader: Array.isArray(authHeader) ? authHeader[0] : authHeader,
+      });
+      sendJson(res, outcome.statusCode, outcome.body);
       return;
     }
 

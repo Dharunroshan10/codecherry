@@ -62,18 +62,33 @@ export function verifyRazorpayWebhookSignature(params: {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
+export type CronAuthStatus = 'ok' | 'unconfigured' | 'unauthorized';
+
 /**
- * Constant-time Bearer token check for `POST /api/internal/cron/reconcile`.
+ * Constant-time Bearer token check for `GET`/`POST /api/internal/cron/reconcile`.
+ * Fails closed (`'unconfigured'`) when `CRON_SECRET` is unset or empty.
+ * Compares UTF-8 byte lengths before `crypto.timingSafeEqual` so mismatched lengths
+ * return `'unauthorized'` instead of throwing.
+ */
+export function authorizeCronRequest(authHeader: string | undefined | null): CronAuthStatus {
+  const secret = (process.env.CRON_SECRET || '').trim();
+  if (!secret) return 'unconfigured';
+  if (!authHeader) return 'unauthorized';
+  const match = authHeader.trim().match(/^Bearer\s+(.+)$/i);
+  if (!match) return 'unauthorized';
+  const token = match[1].trim();
+  if (!token) return 'unauthorized';
+  const provided = Buffer.from(token, 'utf8');
+  const expected = Buffer.from(secret, 'utf8');
+  if (provided.byteLength !== expected.byteLength) return 'unauthorized';
+  return crypto.timingSafeEqual(provided, expected) ? 'ok' : 'unauthorized';
+}
+
+/**
+ * Boolean wrapper around `authorizeCronRequest` for backward compatibility.
  */
 export function verifyCronSecretHeader(authHeader: string | undefined | null): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim();
-  if (!secret || !authHeader) return false;
-  const match = authHeader.trim().match(/^Bearer\s+(.+)$/i);
-  if (!match) return false;
-  const provided = Buffer.from(match[1].trim(), 'utf8');
-  const expected = Buffer.from(secret, 'utf8');
-  if (provided.length !== expected.length) return false;
-  return crypto.timingSafeEqual(provided, expected);
+  return authorizeCronRequest(authHeader) === 'ok';
 }
 
 /**
@@ -505,5 +520,58 @@ export async function runReconciliationJob(deps?: {
     mismatches,
     dailyIst,
     anomalies,
+  };
+}
+
+export interface ReconcileCronResponse {
+  statusCode: number;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Shared HTTP handler backing both GET and POST `/api/internal/cron/reconcile`
+ * across Vercel Serverless (`api/billing.ts`) and Express (`server/index.ts`).
+ * Returns compact counts only — no secrets, user IDs, raw code, or stack traces.
+ */
+export async function handleReconcileCronRequest(params: {
+  authHeader: string | undefined | null;
+  walletStore?: WalletStoreInterface;
+  alertDispatcher?: AdminAlertDispatcher;
+}): Promise<ReconcileCronResponse> {
+  const authStatus = authorizeCronRequest(params.authHeader);
+  if (authStatus === 'unconfigured') {
+    return {
+      statusCode: 500,
+      body: { ok: false, error: 'Service configuration error.' },
+    };
+  }
+  if (authStatus === 'unauthorized') {
+    return {
+      statusCode: 401,
+      body: { ok: false, error: 'Unauthorized.' },
+    };
+  }
+
+  const report = await runReconciliationJob({
+    walletStore: params.walletStore,
+    alertDispatcher: params.alertDispatcher,
+  });
+
+  return {
+    statusCode: 200,
+    body: {
+      ok: true,
+      timestamp: report.timestamp,
+      reapedCount: report.reaped.reapedCount,
+      freedCredits: report.reaped.freedCredits,
+      freedBudgetPaise: report.reaped.freedBudgetPaise,
+      ledgerMismatchCount: report.ledgerMismatchCount,
+      anomalyCount: report.anomalies.length,
+      istDate: report.dailyIst.istDate,
+      revenuePaise: report.dailyIst.revenuePaise,
+      aiCostPaise: report.dailyIst.aiCostPaise,
+      netMarginPaise: report.dailyIst.netMarginPaise,
+      grossMarginPercent: report.dailyIst.grossMarginPercent,
+    },
   };
 }

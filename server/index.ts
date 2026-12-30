@@ -15,9 +15,8 @@ import {
   createRazorpayOrderForUser,
   createRazorpaySubscriptionForUser,
   handleRazorpayWebhookEvent,
+  handleReconcileCronRequest,
   isAdminUser,
-  runReconciliationJob,
-  verifyCronSecretHeader,
 } from './billing/razorpayService.ts';
 import { defaultWalletStore } from './billing/walletStore.ts';
 import {
@@ -695,18 +694,19 @@ export function createApp(options?: {
     }
   });
 
-  app.post('/api/internal/cron/reconcile', async (req: Request, res: Response, next) => {
+  const handleReconcile = async (req: Request, res: Response, next: express.NextFunction) => {
     try {
-      if (!verifyCronSecretHeader(req.header('authorization'))) {
-        res.status(401).json({ error: 'Unauthorized cron request.' });
-        return;
-      }
-      const report = await runReconciliationJob();
-      res.json(report);
+      res.setHeader('Cache-Control', 'no-store');
+      const outcome = await handleReconcileCronRequest({
+        authHeader: req.header('authorization'),
+      });
+      res.status(outcome.statusCode).json(outcome.body);
     } catch (err) {
       next(err);
     }
-  });
+  };
+  app.get('/api/internal/cron/reconcile', handleReconcile);
+  app.post('/api/internal/cron/reconcile', handleReconcile);
 
   app.get('/api/admin/margins', requireAuthMiddleware, async (req: Request, res: Response, next) => {
     try {

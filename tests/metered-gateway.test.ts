@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
+import billingHandler from '../api/billing.ts';
 import { loadDotEnv } from '../server/envLoader.ts';
 import { handleRazorpayWebhookEvent } from '../server/billing/razorpayService.ts';
 import {
@@ -44,6 +46,59 @@ function makeTestUserId(tag: string): string {
 
 function signRazorpayBody(rawBody: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+}
+
+async function invokeBillingHandler(params: {
+  method: 'GET' | 'POST';
+  url: string;
+  headers?: Record<string, string>;
+}): Promise<{
+  statusCode: number;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}> {
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params.headers ?? {})) {
+    headers[k.toLowerCase()] = v;
+  }
+
+  const req = {
+    method: params.method,
+    url: params.url,
+    originalUrl: params.url,
+    headers,
+    async *[Symbol.asyncIterator]() {
+      // No body for reconcile GET/POST
+    },
+  } as unknown as IncomingMessage & { originalUrl?: string; body?: unknown };
+
+  const resHeaders: Record<string, string> = {};
+  let rawOutput = '';
+
+  const res = {
+    statusCode: 200,
+    headersSent: false,
+    setHeader(name: string, value: string | number | readonly string[]) {
+      resHeaders[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
+    },
+    getHeader(name: string) {
+      return resHeaders[name.toLowerCase()];
+    },
+    end(chunk?: unknown) {
+      this.headersSent = true;
+      if (chunk !== undefined) {
+        rawOutput += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      }
+    },
+  } as unknown as ServerResponse;
+
+  await billingHandler(req, res);
+
+  return {
+    statusCode: res.statusCode,
+    headers: resHeaders,
+    body: rawOutput ? (JSON.parse(rawOutput) as Record<string, unknown>) : {},
+  };
 }
 
 describe('CodeCherry Master Metered AI Gateway, Credit Wallet & Razorpay Billing', () => {
@@ -669,4 +724,226 @@ describe('CodeCherry Master Metered AI Gateway, Credit Wallet & Razorpay Billing
       outputTokens: 2_000,
     });
   });
+
+  // =========================================================================
+  // TEST 8: Reconcile Route GET & POST Auth, Fail-Closed & Compact Payload
+  // =========================================================================
+  it(
+    '8. Reconcile route: GET and POST fail closed (500) when CRON_SECRET unset, return 401 for missing/wrong tokens (incl. mismatched lengths), and return 200 compact counts for valid CRON_SECRET',
+    async () => {
+      const originalCronSecret = process.env.CRON_SECRET;
+      const testSecret = 'test_cron_secret_codecherry_2026_exact_len!';
+
+      try {
+        // 8a. Fail closed when CRON_SECRET is unset
+        delete process.env.CRON_SECRET;
+        for (const method of ['GET', 'POST'] as const) {
+          const res = await invokeBillingHandler({
+            method,
+            url: '/api/internal/cron/reconcile',
+            headers: { Authorization: `Bearer ${testSecret}` },
+          });
+          expect(res.statusCode).toBe(500);
+          expect(res.headers['cache-control']).toBe('no-store');
+          expect(JSON.stringify(res.body)).not.toContain('CRON_SECRET');
+        }
+
+        // 8b. Fail closed when CRON_SECRET is empty/whitespace
+        process.env.CRON_SECRET = '   ';
+        for (const method of ['GET', 'POST'] as const) {
+          const res = await invokeBillingHandler({
+            method,
+            url: '/api/internal/cron/reconcile',
+            headers: { Authorization: 'Bearer    ' },
+          });
+          expect(res.statusCode).toBe(500);
+        }
+
+        // 8c. Set real secret -> reject missing, malformed, shorter, longer, and same-length wrong tokens with 401
+        process.env.CRON_SECRET = testSecret;
+        const sameLengthWrong = `X${testSecret.slice(1)}`;
+        const badHeaders: Array<Record<string, string>> = [
+          {},
+          { Authorization: `Basic ${testSecret}` },
+          { Authorization: 'Bearer ' },
+          { Authorization: 'Bearer short' },
+          { Authorization: `Bearer ${testSecret}_extra_bytes_longer` },
+          { Authorization: `Bearer ${sameLengthWrong}` },
+        ];
+
+        for (const method of ['GET', 'POST'] as const) {
+          for (const headers of badHeaders) {
+            const res = await invokeBillingHandler({
+              method,
+              url: '/api/internal/cron/reconcile',
+              headers,
+            });
+            expect(res.statusCode).toBe(401);
+            expect(res.headers['cache-control']).toBe('no-store');
+          }
+        }
+
+        // 8d. Valid CRON_SECRET on both GET and POST -> 200 compact counts-only summary
+        for (const method of ['GET', 'POST'] as const) {
+          const res = await invokeBillingHandler({
+            method,
+            url: '/api/internal/cron/reconcile',
+            headers: { Authorization: `Bearer ${testSecret}` },
+          });
+          expect(res.statusCode).toBe(200);
+          expect(res.headers['cache-control']).toBe('no-store');
+          expect(res.body.ok).toBe(true);
+          expect(typeof res.body.reapedCount).toBe('number');
+          expect(typeof res.body.freedCredits).toBe('number');
+          expect(typeof res.body.freedBudgetPaise).toBe('number');
+          expect(typeof res.body.ledgerMismatchCount).toBe('number');
+          expect(typeof res.body.anomalyCount).toBe('number');
+          expect(typeof res.body.revenuePaise).toBe('number');
+          expect(typeof res.body.aiCostPaise).toBe('number');
+          expect(typeof res.body.netMarginPaise).toBe('number');
+          expect(typeof res.body.grossMarginPercent).toBe('number');
+          // Must not leak per-user arrays, secrets, or stack traces
+          expect(res.body.mismatches).toBeUndefined();
+          expect(res.body.topSpenders).toBeUndefined();
+          expect(JSON.stringify(res.body)).not.toContain(testSecret);
+        }
+      } finally {
+        if (originalCronSecret === undefined) {
+          delete process.env.CRON_SECRET;
+        } else {
+          process.env.CRON_SECRET = originalCronSecret;
+        }
+      }
+    },
+    30_000,
+  );
+
+  // =========================================================================
+  // TEST 9: Lazy Per-User Stale-Hold Cleanup Inside reserve_credits()
+  // =========================================================================
+  it(
+    '9. Lazy stale-hold cleanup: user whose last credit is stuck in an expired RESERVED hold can reserve again immediately without running cron',
+    async () => {
+      const userA = makeTestUserId('lazy_a');
+      const userB = makeTestUserId('lazy_b');
+
+      // Give both User A and User B exactly 1 scan credit + ₹40 budget
+      for (const uid of [userA, userB]) {
+        const granted = await walletStore.grantRazorpayCredits({
+          eventId: `evt_lazy_${crypto.randomUUID()}`,
+          paymentId: `pay_lazy_${crypto.randomUUID()}`,
+          orderId: `order_lazy_${crypto.randomUUID()}`,
+          subscriptionId: null,
+          userId: uid,
+          planKey: 'topup_pack',
+          amountPaise: 49900,
+          scans: 1,
+          fixUnlocks: 0,
+          chats: 0,
+          budgetPaise: 4000,
+          periodEnd: null,
+        });
+        expect(granted.ok).toBe(true);
+      }
+
+      // Reserve the ONLY scan credit for both users
+      const oldHoldA = await walletStore.reserveCredits({
+        userId: userA,
+        idempotencyKey: `idem-lazy-a-old-${crypto.randomUUID()}`,
+        auditId: 'audit-lazy-a-old',
+        creditType: 'scan',
+        creditsNeeded: 1,
+        budgetPaiseHold: 3500,
+      });
+      const oldHoldB = await walletStore.reserveCredits({
+        userId: userB,
+        idempotencyKey: `idem-lazy-b-old-${crypto.randomUUID()}`,
+        auditId: 'audit-lazy-b-old',
+        creditType: 'scan',
+        creditsNeeded: 1,
+        budgetPaiseHold: 3500,
+      });
+      expect(oldHoldA.ok).toBe(true);
+      expect(oldHoldB.ok).toBe(true);
+
+      // Simulate expired holds from crashed workers (do NOT call reap_stale_reservations)
+      await pool.query(
+        `UPDATE credit_reservations
+         SET expires_at = NOW() - INTERVAL '20 minutes'
+         WHERE id = ANY($1::uuid[])`,
+        [[oldHoldA.reservationId, oldHoldB.reservationId]],
+      );
+
+      // User A immediately reserves again with a NEW idempotency_key — NO cron executed!
+      const retryKey = `idem-lazy-a-new-${crypto.randomUUID()}`;
+      const newHoldA = await walletStore.reserveCredits({
+        userId: userA,
+        idempotencyKey: retryKey,
+        auditId: 'audit-lazy-a-new',
+        creditType: 'scan',
+        creditsNeeded: 1,
+        budgetPaiseHold: 3500,
+      });
+      expect(newHoldA.ok).toBe(true);
+      expect(newHoldA.reason).toBe('reserved');
+      expect(newHoldA.reservationId).not.toBe(oldHoldA.reservationId);
+
+      // Old expired row for User A is now EXPIRED with closed_at set & actual_cost_paise = 0
+      const oldARow = await pool.query<{ status: string; actual_cost_paise: string | null; closed_at: Date | null }>(
+        `SELECT status, actual_cost_paise, closed_at FROM credit_reservations WHERE id = $1::uuid`,
+        [oldHoldA.reservationId],
+      );
+      expect(oldARow.rows[0]?.status).toBe('EXPIRED');
+      expect(Number(oldARow.rows[0]?.actual_cost_paise)).toBe(0);
+      expect(oldARow.rows[0]?.closed_at).not.toBeNull();
+
+      // Posted balance for User A MUST remain 1 (unreleased hold never deducted posted), only the new hold is active
+      const walletA = await walletStore.getWalletSummary(userA);
+      expect(walletA.scansPosted).toBe(1);
+      expect(walletA.scansHeld).toBe(1);
+      expect(walletA.scansAvailable).toBe(0);
+      expect(walletA.aiBudgetPaiseHeld).toBe(3500);
+
+      // User B's expired hold was NOT touched by User A's per-user lazy cleanup
+      const oldBRow = await pool.query<{ status: string }>(
+        `SELECT status FROM credit_reservations WHERE id = $1::uuid`,
+        [oldHoldB.reservationId],
+      );
+      expect(oldBRow.rows[0]?.status).toBe('RESERVED');
+
+      // Re-reserving with the SAME idempotency_key after expiration also succeeds cleanly
+      await pool.query(
+        `UPDATE credit_reservations
+         SET expires_at = NOW() - INTERVAL '20 minutes'
+         WHERE id = $1::uuid`,
+        [newHoldA.reservationId],
+      );
+      const sameKeyRes = await walletStore.reserveCredits({
+        userId: userA,
+        idempotencyKey: retryKey,
+        auditId: 'audit-lazy-a-new',
+        creditType: 'scan',
+        creditsNeeded: 1,
+        budgetPaiseHold: 3500,
+      });
+      expect(sameKeyRes.ok).toBe(true);
+      expect(sameKeyRes.reservationId).toBe(newHoldA.reservationId);
+      expect(sameKeyRes.reason).toBe('re_reserved_after_release');
+
+      const walletAAfterSameKey = await walletStore.getWalletSummary(userA);
+      expect(walletAAfterSameKey.scansPosted).toBe(1);
+      expect(walletAAfterSameKey.scansHeld).toBe(1);
+      expect(walletAAfterSameKey.aiBudgetPaiseHeld).toBe(3500);
+
+      // Confirm global sweep reap_stale_reservations() remains intact and clears User B's hold
+      const sweep = await walletStore.reapStaleReservations();
+      expect(sweep.reapedCount).toBeGreaterThanOrEqual(1);
+      const oldBAfterSweep = await pool.query<{ status: string }>(
+        `SELECT status FROM credit_reservations WHERE id = $1::uuid`,
+        [oldHoldB.reservationId],
+      );
+      expect(oldBAfterSweep.rows[0]?.status).toBe('EXPIRED');
+    },
+    30_000,
+  );
 });
