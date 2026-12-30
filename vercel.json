@@ -22,6 +22,7 @@
     { "source": "/api/webhooks/razorpay", "destination": "/api/billing" },
     { "source": "/api/internal/cron/reconcile", "destination": "/api/billing" },
     { "source": "/api/admin/:path*", "destination": "/api/billing" },
+    { "source": "/pricing", "destination": "/index.html" },
     { "source": "/billing", "destination": "/index.html" },
     { "source": "/admin/margins", "destination": "/index.html" }
   ]

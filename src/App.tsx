@@ -171,20 +171,27 @@ export function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [wallet, setWallet] = useState<WalletApiSummary | null>(null);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
-  const [routeView, setRouteView] = useState<'workspace' | 'billing' | 'admin_margins'>(() => {
+  const [routeView, setRouteView] = useState<'workspace' | 'pricing' | 'billing' | 'admin_margins'>(() => {
     if (typeof window === 'undefined') return 'workspace';
     const p = window.location.pathname.replace(/\/+$/, '');
+    if (p === '/pricing') return 'pricing';
     if (p === '/billing') return 'billing';
     if (p === '/admin/margins') return 'admin_margins';
     return 'workspace';
   });
 
-  function navigateRoute(next: 'workspace' | 'billing' | 'admin_margins', notice?: string | null) {
+  function navigateRoute(next: 'workspace' | 'pricing' | 'billing' | 'admin_margins', notice?: string | null) {
     setRouteView(next);
     if (notice !== undefined) setBillingNotice(notice);
     if (typeof window !== 'undefined') {
       const targetPath =
-        next === 'billing' ? '/billing' : next === 'admin_margins' ? '/admin/margins' : '/';
+        next === 'pricing'
+          ? '/pricing'
+          : next === 'billing'
+            ? '/billing'
+            : next === 'admin_margins'
+              ? '/admin/margins'
+              : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
@@ -194,7 +201,8 @@ export function App() {
   useEffect(() => {
     const onPopState = () => {
       const p = window.location.pathname.replace(/\/+$/, '');
-      if (p === '/billing') setRouteView('billing');
+      if (p === '/pricing') setRouteView('pricing');
+      else if (p === '/billing') setRouteView('billing');
       else if (p === '/admin/margins') setRouteView('admin_margins');
       else setRouteView('workspace');
     };
@@ -202,7 +210,7 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const showLoginScreen = !authUser && !loginDismissed;
+  const showLoginScreen = !authUser && !loginDismissed && routeView !== 'pricing';
 
   useEffect(() => {
     if (showLoginScreen) return;
@@ -1180,6 +1188,7 @@ export function App() {
       <LoginPage
         authInitializing={authLoading}
         initialError={oauthError}
+        onOpenPricing={() => navigateRoute('pricing', null)}
         onBack={() => {
           void trackUserActivity({ eventType: 'guest_continue', targetLabel: 'Workspace' });
           setLoginDismissed(true);
@@ -1254,6 +1263,7 @@ export function App() {
           findingCount={activeSession?.scan?.findings.length ?? 0}
           engineOnline={engineOnline}
           wallet={wallet}
+          onOpenPricing={() => navigateRoute('pricing', null)}
           onOpenBilling={() => navigateRoute('billing', null)}
           onOpenAdminMargins={() => navigateRoute('admin_margins')}
           onNewScan={() => {
@@ -1262,12 +1272,17 @@ export function App() {
           }}
         />
 
-        {routeView === 'billing' ? (
+        {routeView === 'pricing' || routeView === 'billing' ? (
           <BillingView
             wallet={wallet}
+            isAuthenticated={Boolean(authUser)}
             userEmail={authUser?.email ?? null}
             userName={authUser?.name ?? null}
             onWalletUpdated={setWallet}
+            onRequireAuth={() => {
+              setLoginDismissed(false);
+              navigateRoute('workspace', null);
+            }}
             highlightNotice={billingNotice}
             onBack={() => navigateRoute('workspace', null)}
           />

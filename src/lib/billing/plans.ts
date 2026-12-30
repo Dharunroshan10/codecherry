@@ -67,7 +67,6 @@ export const BILLING_PLANS: Record<PlanKey, BillingPlanSpec> = {
     chatsGranted: 50,
     aiBudgetPaiseGranted: 30_000, // ₹300 hard AI cost cap (>=85% gross margin)
     periodDays: null,
-    highlighted: true,
     features: [
       '10 full Layer 2 AI multi-pass security scans',
       'Unlimited Fix Prompt unlocks on paid audits',
@@ -80,15 +79,16 @@ export const BILLING_PLANS: Record<PlanKey, BillingPlanSpec> = {
     name: 'Pro Monthly',
     tagline: 'Continuous AI security reviews as you ship every week.',
     billingKind: 'razorpay_subscription',
-    pricePaise: 149_900, // ₹1,499/mo
+    pricePaise: 110_000, // ₹1,100/mo
     currency: 'INR',
     intervalLabel: '/month',
     scansGranted: 30,
     fixUnlocksGranted: 1500,
     unlimitedFixUnlocksOnPaidAudits: true,
     chatsGranted: 150,
-    aiBudgetPaiseGranted: 25_000, // ₹250 monthly cycle AI cost cap
+    aiBudgetPaiseGranted: 16_500, // ₹165 monthly cycle AI cost cap (locks 85% gross margin)
     periodDays: 30,
+    highlighted: true,
     features: [
       '30 full Layer 2 AI security scans per month',
       'Unlimited Fix Prompt unlocks on paid audits',

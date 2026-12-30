@@ -11,6 +11,7 @@ interface TopBarProps {
   findingCount: number;
   engineOnline?: boolean;
   wallet?: WalletApiSummary | null;
+  onOpenPricing?: () => void;
   onOpenBilling?: () => void;
   onOpenAdminMargins?: () => void;
   onNewScan: () => void;
@@ -25,6 +26,7 @@ export function TopBar({
   findingCount,
   engineOnline = false,
   wallet = null,
+  onOpenPricing,
   onOpenBilling,
   onOpenAdminMargins,
   onNewScan,
@@ -81,6 +83,18 @@ export function TopBar({
       </div>
 
       <div className="topbar__right">
+        {onOpenPricing && (
+          <button
+            type="button"
+            className="status-pill"
+            onClick={onOpenPricing}
+            title="View CodeCherry pricing plans (Pro ₹1,100/mo)"
+            style={{ cursor: 'pointer' }}
+          >
+            <span>Pricing</span>
+          </button>
+        )}
+
         {onOpenBilling && (
           <button
             type="button"

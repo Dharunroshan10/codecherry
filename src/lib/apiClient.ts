@@ -647,7 +647,7 @@ export async function createRazorpaySubscription(): Promise<{
     keyId: data.keyId ?? '',
     planKey: 'pro_monthly',
     planName: data.planName ?? 'Pro Monthly',
-    amountPaise: data.amountPaise ?? 149_900,
+    amountPaise: data.amountPaise ?? 110_000,
   };
 }
 

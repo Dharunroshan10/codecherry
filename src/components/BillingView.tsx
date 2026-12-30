@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, CreditCard, RefreshCw, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  CreditCard,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import {
   BILLING_PLANS,
   formatInrFromPaise,
+  type PlanKey,
   type PurchasablePlanKey,
 } from '../lib/billing/plans';
 import {
@@ -11,6 +20,7 @@ import {
   fetchWalletSummary,
   type WalletApiSummary,
 } from '../lib/apiClient';
+import { BrandMark } from './BrandMark';
 
 declare global {
   interface Window {
@@ -22,9 +32,11 @@ declare global {
 
 interface BillingViewProps {
   wallet: WalletApiSummary | null;
+  isAuthenticated?: boolean;
   userEmail?: string | null;
   userName?: string | null;
   onWalletUpdated: (next: WalletApiSummary) => void;
+  onRequireAuth?: () => void;
   onBack: () => void;
   highlightNotice?: string | null;
 }
@@ -53,9 +65,11 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
 
 export function BillingView({
   wallet,
+  isAuthenticated = false,
   userEmail,
   userName,
   onWalletUpdated,
+  onRequireAuth,
   onBack,
   highlightNotice,
 }: BillingViewProps) {
@@ -66,10 +80,11 @@ export function BillingView({
   );
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     void fetchWalletSummary().then((w) => {
       if (w) onWalletUpdated(w);
     });
-  }, [onWalletUpdated]);
+  }, [isAuthenticated, onWalletUpdated]);
 
   async function pollWalletForCreditLanding(prevScans: number, prevChats: number) {
     setPolling(true);
@@ -100,6 +115,11 @@ export function BillingView({
   }
 
   async function handleCheckout(planKey: PurchasablePlanKey) {
+    if (!isAuthenticated && onRequireAuth) {
+      onRequireAuth();
+      return;
+    }
+
     setBusyPlan(planKey);
     setBanner(null);
 
@@ -167,74 +187,101 @@ export function BillingView({
     }
   }
 
-  const paidPlans: PurchasablePlanKey[] = ['launch_pass', 'pro_monthly', 'topup_pack'];
+  const allPlans: PlanKey[] = ['free', 'pro_monthly', 'launch_pass', 'topup_pack'];
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 24px 64px' }}>
-      <div style={{ maxWidth: 980, margin: '0 auto' }}>
+    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 24px 64px', minHeight: '100%' }}>
+      <div style={{ maxWidth: 1120, margin: '0 auto' }}>
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
-            marginBottom: 24,
+            marginBottom: 26,
             flexWrap: 'wrap',
           }}
         >
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={onBack}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--border-default)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-            }}
-          >
-            <ArrowLeft size={15} />
-            <span>Back to Workspace</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              type="button"
+              onClick={onBack}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 13px',
+                borderRadius: 10,
+                border: '1px solid var(--border-default)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                cursor: 'pointer',
+                fontSize: 13.5,
+              }}
+            >
+              <ArrowLeft size={15} />
+              <span>{isAuthenticated ? 'Back to Workspace' : 'Back to Sign In'}</span>
+            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <BrandMark />
+              <span style={{ fontWeight: 600, fontSize: 15 }}>CodeCherry</span>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setPolling(true);
-              void fetchWalletSummary().then((w) => {
-                if (w) onWalletUpdated(w);
-                setPolling(false);
-              });
-            }}
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => {
+                setPolling(true);
+                void fetchWalletSummary().then((w) => {
+                  if (w) onWalletUpdated(w);
+                  setPolling(false);
+                });
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '8px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--border-default)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                fontSize: 13,
+              }}
+            >
+              <RefreshCw size={14} className={polling ? 'spin' : undefined} />
+              <span>Refresh Wallet</span>
+            </button>
+          )}
+        </div>
+
+        <div style={{ marginBottom: 28, maxWidth: 680 }}>
+          <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              padding: '8px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--border-default)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              fontSize: 13,
+              padding: '4px 10px',
+              borderRadius: 999,
+              fontSize: 12,
+              fontWeight: 500,
+              color: 'var(--accent-green)',
+              background: 'var(--accent-green-soft)',
+              border: '1px solid var(--accent-green-border)',
+              marginBottom: 12,
             }}
           >
-            <RefreshCw size={14} className={polling ? 'spin' : undefined} />
-            <span>Refresh Wallet</span>
-          </button>
-        </div>
-
-        <div style={{ marginBottom: 24 }}>
-          <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 6 }}>
-            CodeCherry Credits & Billing
+            <Sparkles size={13} />
+            <span>Simple, transparent INR pricing · Powered by Razorpay</span>
+          </div>
+          <h1 style={{ fontSize: 32, fontWeight: 650, letterSpacing: '-0.025em', marginBottom: 8 }}>
+            CodeCherry Pricing & Credits
           </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
-            Layer 1 deterministic security scans are always free (₹0 AI spend). Unlock multi-pass Layer 2 AI review, grounded fix prompts, and security chat with transparent INR pricing.
+          <p style={{ color: 'var(--text-muted)', fontSize: 14.5, lineHeight: 1.6 }}>
+            Layer 1 deterministic security scans are always free (₹0 AI spend). Upgrade to{' '}
+            <strong style={{ color: 'var(--text-white)' }}>Pro Monthly (₹1,100/month)</strong> or grab a one-time pack for full Layer 2 multi-pass AI audits, grounded fix prompts, and security chat.
           </p>
         </div>
 
@@ -270,53 +317,58 @@ export function BillingView({
           </div>
         )}
 
-        {/* Current Wallet Summary Strip */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
-            gap: 12,
-            marginBottom: 28,
-          }}
-        >
-          {[
-            { label: 'Active Plan', value: (wallet?.plan ?? 'free').replace('_', ' ').toUpperCase() },
-            { label: 'AI Scans Available', value: String(wallet?.scansAvailable ?? 0) },
-            { label: 'Fix Unlocks Available', value: String(wallet?.fixUnlocksAvailable ?? 1) },
-            { label: 'AI Chat Replies', value: String(wallet?.chatsAvailable ?? 3) },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              style={{
-                padding: '14px 16px',
-                borderRadius: 14,
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border-subtle)',
-                boxShadow: 'var(--rim-top)',
-              }}
-            >
-              <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginBottom: 4 }}>
-                {stat.label}
+        {/* Current Wallet Summary Strip (visible when signed in) */}
+        {isAuthenticated && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+              gap: 12,
+              marginBottom: 28,
+            }}
+          >
+            {[
+              { label: 'Active Plan', value: (wallet?.plan ?? 'free').replace('_', ' ').toUpperCase() },
+              { label: 'AI Scans Available', value: String(wallet?.scansAvailable ?? 0) },
+              { label: 'Fix Unlocks Available', value: String(wallet?.fixUnlocksAvailable ?? 1) },
+              { label: 'AI Chat Replies', value: String(wallet?.chatsAvailable ?? 3) },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: 14,
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-subtle)',
+                  boxShadow: 'var(--rim-top)',
+                }}
+              >
+                <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginBottom: 4 }}>
+                  {stat.label}
+                </div>
+                <div style={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                  {stat.value}
+                </div>
               </div>
-              <div style={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-                {stat.value}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
 
-        {/* Plan Grid */}
+        {/* 4-Card Pricing Grid */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(245px, 1fr))',
             gap: 16,
           }}
         >
-          {paidPlans.map((key) => {
+          {allPlans.map((key) => {
             const plan = BILLING_PLANS[key];
+            const isFree = key === 'free';
             const isHighlighted = Boolean(plan.highlighted);
             const isLoading = busyPlan === key;
+            const isCurrentFree = isFree && isAuthenticated && (wallet?.plan ?? 'free') === 'free';
+
             return (
               <section
                 key={plan.key}
@@ -326,7 +378,7 @@ export function BillingView({
                   justifyContent: 'space-between',
                   padding: 22,
                   borderRadius: 18,
-                  background: 'var(--bg-surface)',
+                  background: isHighlighted ? 'var(--bg-surface-elevated)' : 'var(--bg-surface)',
                   border: isHighlighted
                     ? '1.5px solid var(--accent-green-border)'
                     : '1px solid var(--border-default)',
@@ -339,6 +391,7 @@ export function BillingView({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: 8,
                       marginBottom: 10,
                     }}
                   >
@@ -360,7 +413,7 @@ export function BillingView({
                     )}
                   </div>
 
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)', minHeight: 38, marginBottom: 16 }}>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)', minHeight: 40, marginBottom: 16 }}>
                     {plan.tagline}
                   </p>
 
@@ -390,41 +443,69 @@ export function BillingView({
                   </ul>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={busyPlan !== null}
-                  onClick={() => void handleCheckout(key)}
-                  style={{
-                    width: '100%',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    padding: '11px 16px',
-                    borderRadius: 11,
-                    border: isHighlighted ? 'none' : '1px solid var(--border-strong)',
-                    background: isHighlighted ? 'var(--btn-primary-bg)' : 'var(--bg-surface-elevated)',
-                    color: isHighlighted ? 'var(--btn-primary-text)' : 'var(--text-white)',
-                    fontWeight: 600,
-                    fontSize: 13.5,
-                    cursor: busyPlan !== null ? 'wait' : 'pointer',
-                  }}
-                >
-                  {key === 'pro_monthly' ? (
-                    <Sparkles size={15} />
-                  ) : key === 'topup_pack' ? (
-                    <Zap size={15} />
-                  ) : (
-                    <CreditCard size={15} />
-                  )}
-                  <span>
-                    {isLoading
-                      ? 'Opening Razorpay...'
-                      : key === 'pro_monthly'
-                        ? 'Subscribe via Razorpay'
-                        : `Buy ${plan.name}`}
-                  </span>
-                </button>
+                {isFree ? (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    style={{
+                      width: '100%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      padding: '11px 16px',
+                      borderRadius: 11,
+                      border: '1px solid var(--border-default)',
+                      background: 'transparent',
+                      color: 'var(--text-primary)',
+                      fontWeight: 600,
+                      fontSize: 13.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>{isCurrentFree ? 'Current Plan' : 'Start Free'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyPlan !== null}
+                    onClick={() => void handleCheckout(key)}
+                    style={{
+                      width: '100%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      padding: '11px 16px',
+                      borderRadius: 11,
+                      border: isHighlighted ? 'none' : '1px solid var(--border-strong)',
+                      background: isHighlighted ? 'var(--btn-primary-bg)' : 'var(--bg-surface-elevated)',
+                      color: isHighlighted ? 'var(--btn-primary-text)' : 'var(--text-white)',
+                      fontWeight: 600,
+                      fontSize: 13.5,
+                      cursor: busyPlan !== null ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {key === 'pro_monthly' ? (
+                      <Sparkles size={15} />
+                    ) : key === 'topup_pack' ? (
+                      <Zap size={15} />
+                    ) : (
+                      <CreditCard size={15} />
+                    )}
+                    <span>
+                      {isLoading
+                        ? 'Opening Razorpay...'
+                        : !isAuthenticated
+                          ? key === 'pro_monthly'
+                            ? 'Sign in to Subscribe (₹1,100/mo)'
+                            : `Sign in to Buy ${plan.name}`
+                          : key === 'pro_monthly'
+                            ? 'Subscribe · ₹1,100/mo'
+                            : `Buy ${plan.name}`}
+                    </span>
+                  </button>
+                )}
               </section>
             );
           })}

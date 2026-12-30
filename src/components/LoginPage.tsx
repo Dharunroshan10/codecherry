@@ -13,6 +13,7 @@ import { LOGIN_SCENE_COUNT, LoginDotMorphCanvas } from './LoginDotMorphCanvas';
 
 interface LoginPageProps {
   onBack?: () => void;
+  onOpenPricing?: () => void;
   initialError?: string | null;
   authInitializing?: boolean;
 }
@@ -168,6 +169,7 @@ function SpinnerArc({ dark = false }: { dark?: boolean }) {
 
 export function LoginPage({
   onBack,
+  onOpenPricing,
   initialError = null,
   authInitializing = false,
 }: LoginPageProps) {
@@ -467,6 +469,16 @@ export function LoginPage({
                 onClick={onBack}
               >
                 Continue to workspace
+              </button>
+            )}
+            {onOpenPricing && (
+              <button
+                type="button"
+                className="login-back-btn"
+                onClick={onOpenPricing}
+                style={{ marginTop: 4 }}
+              >
+                View pricing · Pro ₹1,100/mo
               </button>
             )}
           </motion.div>
