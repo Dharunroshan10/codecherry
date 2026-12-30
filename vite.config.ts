@@ -26,11 +26,16 @@ export default defineConfig(({ mode }) => {
     get('NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
     get('SUPABASE_ANON_KEY');
 
+  const razorpayKeyId =
+    get('VITE_RAZORPAY_KEY_ID') ||
+    get('NEXT_PUBLIC_RAZORPAY_KEY_ID');
+
   return {
     plugins: [react()],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(supabasePublishableKey),
+      'import.meta.env.VITE_RAZORPAY_KEY_ID': JSON.stringify(razorpayKeyId),
     },
     server: {
       proxy: apiProxy,

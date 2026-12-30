@@ -19,6 +19,11 @@ import { runStage3WebProber } from '../stage3/webProber.ts';
 import { analyzeCodebaseWithAi } from '../stage4/codebaseAnalyzer.ts';
 import { detectLlmConfig } from '../stage4/llmRouter.ts';
 import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
+import { defaultWalletStore } from '../billing/walletStore.ts';
+import {
+  isMasterGeminiConfigured,
+  runMeteredAuditSession,
+} from '../../src/lib/ai/metered-gateway.ts';
 import { saveServerlessAudit } from '../storage/pgAuditStore.ts';
 import type {
   AuditEventPayload,
@@ -47,6 +52,9 @@ export interface LiveAnalyzeInput {
   fileTree?: string[];
   files?: Array<{ path: string; content: string }>;
   allowLoopbackForTest?: boolean;
+  /** When true, enforces paid Layer 2 AI credits and throws InsufficientCreditsError (402) if unavailable. */
+  requirePaidAi?: boolean;
+  idempotencyKey?: string;
 }
 
 function classifyManifestKind(p: string): ManifestFile['kind'] | null {
@@ -375,32 +383,109 @@ export async function runLiveAnalysisStream(params: {
     findings: combinedDeterministic,
   });
 
-  // Stage 4 — Live AI Deep Review (File Structure, Architecture & Logic Flaws)
-  params.emit({
-    type: 'stage',
-    stage: 'stage4',
-    label:
-      llmConfig.provider === 'none'
-        ? 'Stage 4: Ranking findings & generating tool-specific fix prompts...'
-        : `Stage 4: Running live AI architecture & logic review (${llmConfig.reasoningModel || llmConfig.provider})...`,
-    percent: 78,
-    filesScanned: files.length,
-    totalFiles: files.length,
-  });
+  // Stage 4 — Layer 2 Metered AI Review (Zero AI spend on Free tier; atomic hold-and-settle when paid)
+  let aiResult: Awaited<ReturnType<typeof analyzeCodebaseWithAi>>;
+  const useMeteredGateway =
+    defaultWalletStore.isReady() &&
+    isMasterGeminiConfigured() &&
+    !params.input.allowLoopbackForTest;
 
-  const aiResult = await analyzeCodebaseWithAi({
-    sourceLabel,
-    files,
-    manifests,
-    fileTree,
-    symbols: allSymbols,
-    edges: allEdges,
-    blastByFile: graphResult.blastByFile,
-    existingFindings: combinedDeterministic,
-    targetUrl,
-    targetTool,
-    telemetry,
-  });
+  if (useMeteredGateway) {
+    const wallet = await defaultWalletStore.getWalletSummary(params.userId);
+    const hasPaidScanBudget = wallet.scansAvailable >= 1 && wallet.aiBudgetPaiseAvailable >= 3_500;
+
+    if (params.input.requirePaidAi || hasPaidScanBudget) {
+      params.emit({
+        type: 'stage',
+        stage: 'stage4',
+        label: `Stage 4: Running metered Layer 2 AI review (${llmConfig.reasoningModel || 'gemini-2.5-flash'})...`,
+        percent: 78,
+        filesScanned: files.length,
+        totalFiles: files.length,
+      });
+
+      const session = await runMeteredAuditSession({
+        userId: params.userId,
+        auditId,
+        idempotencyKey: params.input.idempotencyKey || `audit:${auditId}`,
+        runPasses: ({ meteredCall }) =>
+          analyzeCodebaseWithAi({
+            sourceLabel,
+            files,
+            manifests,
+            fileTree,
+            symbols: allSymbols,
+            edges: allEdges,
+            blastByFile: graphResult.blastByFile,
+            existingFindings: combinedDeterministic,
+            targetUrl,
+            targetTool,
+            telemetry,
+            meteredCall,
+          }),
+      });
+      aiResult = session.result;
+      notes.push(
+        `Metered Layer 2 AI completed (${session.callsMade} call(s), ₹${(session.totalCostPaise / 100).toFixed(2)} settled).`,
+      );
+    } else {
+      // Free plan: stop after Layer 1 deterministic checks at ₹0 AI spend!
+      telemetry.llmStatus = 'fallback_no_key';
+      telemetry.notes.push(
+        'Free tier: completed Layer 1 deterministic scan & AST blast radius at ₹0 AI cost. Upgrade at /billing to unlock Layer 2 AI review & fix prompts.',
+      );
+      params.emit({
+        type: 'stage',
+        stage: 'stage4',
+        label: 'Stage 4: Ranking Layer 1 deterministic findings (₹0 AI spend on Free plan)...',
+        percent: 82,
+        filesScanned: files.length,
+        totalFiles: files.length,
+      });
+      aiResult = {
+        overview: {
+          projectSummary:
+            files.length > 0
+              ? `Completed Layer 1 deterministic scan across ${files.length} file(s) in ${sourceLabel} (${allSymbols.length} symbols, ${allEdges.length} dependency edges) at ₹0 AI cost.`
+              : `Completed Layer 1 live endpoint probe of ${targetUrl || sourceLabel} at ₹0 AI cost.`,
+          techStack: [],
+          structureNotes: [
+            `Mapped ${fileTree.length || files.length} file path(s) in project tree.`,
+            `Upgrade to Launch Pass or Pro Monthly (/billing) to unlock Layer 2 multi-pass AI logic review.`,
+          ],
+          fileTree: fileTree.slice(0, 200),
+          entrypoints: [],
+        },
+        aiFindings: [],
+      };
+    }
+  } else {
+    params.emit({
+      type: 'stage',
+      stage: 'stage4',
+      label:
+        llmConfig.provider === 'none'
+          ? 'Stage 4: Ranking findings & generating tool-specific fix prompts...'
+          : `Stage 4: Running live AI architecture & logic review (${llmConfig.reasoningModel || llmConfig.provider})...`,
+      percent: 78,
+      filesScanned: files.length,
+      totalFiles: files.length,
+    });
+
+    aiResult = await analyzeCodebaseWithAi({
+      sourceLabel,
+      files,
+      manifests,
+      fileTree,
+      symbols: allSymbols,
+      edges: allEdges,
+      blastByFile: graphResult.blastByFile,
+      existingFindings: combinedDeterministic,
+      targetUrl,
+      targetTool,
+      telemetry,
+    });
+  }
 
   // Enrich all findings with blast radius + risk score + semantic stack
   const allCandidates = [...combinedDeterministic, ...aiResult.aiFindings].map((f) => {

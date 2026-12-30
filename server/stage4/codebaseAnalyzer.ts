@@ -19,6 +19,7 @@ import {
   extractJsonFromText,
   resolveAllLlmProviders,
 } from './llmRouter.ts';
+import type { MeteredCallInput, MeteredCallResult } from '../../src/lib/ai/metered-gateway.ts';
 
 const AiFindingSchema = z.object({
   severity: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']),
@@ -270,6 +271,8 @@ export async function analyzeCodebaseWithAi(params: {
   targetUrl?: string | null;
   targetTool: 'cursor' | 'lovable' | 'bolt' | 'replit';
   telemetry: LlmTelemetry;
+  /** When supplied by runMeteredAuditSession, routes Stage 4 strictly through Master Metered Gemini Gateway. */
+  meteredCall?: (call: MeteredCallInput) => Promise<MeteredCallResult>;
 }): Promise<{
   overview: ArchitectureOverview;
   aiFindings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>>;
@@ -303,10 +306,10 @@ export async function analyzeCodebaseWithAi(params: {
   };
 
   const providers = resolveAllLlmProviders();
-  if (providers.length === 0) {
+  if (!params.meteredCall && providers.length === 0) {
     params.telemetry.llmStatus = 'fallback_no_key';
     params.telemetry.notes.push(
-      'No LLM API key configured (GOOGLE_API_KEY / NVIDIA_API_KEY) — ran deterministic AST, static, and dependency analysis only.',
+      'No LLM API key configured (GEMINI_API_KEY) — ran deterministic AST, static, and dependency analysis only.',
     );
     return { overview: fallbackOverview, aiFindings: [] };
   }
@@ -343,32 +346,68 @@ export async function analyzeCodebaseWithAi(params: {
   params.telemetry.pass2Calls += 1;
 
   try {
-    const { result, failoverEvents } = await callRoutedLlmWithFailover({
-      tier: 'reasoning',
-      system: SYSTEM_PROMPT,
-      prompt: promptStr,
-      maxTokens: 2400,
-      timeoutMs: 32_000,
-      temperature: 0.1,
-      jsonMode: true,
-      providers,
-    });
+    let rawText = '';
+    let resolvedProvider: LlmTelemetry['provider'] = 'gemini';
+    let resolvedModel = 'gemini-2.5-flash';
+    let usedPromptTokens = 0;
+    let usedCompletionTokens = 0;
+    const failoverEvents: string[] = [];
 
-    params.telemetry.provider = result.provider;
-    params.telemetry.reasoningModel = result.model;
+    if (params.meteredCall) {
+      const metered = await params.meteredCall({
+        featureTag: 'pass_b_review',
+        modelTier: 'reasoning',
+        systemPrompt: SYSTEM_PROMPT,
+        prompt: promptStr,
+        maxOutputTokens: 2400,
+        temperature: 0.1,
+        jsonMode: true,
+      });
+      if (metered.haltedForBudget) {
+        params.telemetry.notes.push(
+          'Session AI budget ceiling reached — returned verified Layer 1 & partial findings safely.',
+        );
+        return { overview: fallbackOverview, aiFindings: [] };
+      }
+      rawText = metered.text;
+      resolvedProvider = 'gemini';
+      resolvedModel = metered.model;
+      usedPromptTokens = metered.inputTokens + metered.cachedInputTokens;
+      usedCompletionTokens = metered.outputTokens;
+    } else {
+      const routed = await callRoutedLlmWithFailover({
+        tier: 'reasoning',
+        system: SYSTEM_PROMPT,
+        prompt: promptStr,
+        maxTokens: 2400,
+        timeoutMs: 32_000,
+        temperature: 0.1,
+        jsonMode: true,
+        providers,
+      });
+      rawText = routed.result.text;
+      resolvedProvider = routed.result.provider;
+      resolvedModel = routed.result.model;
+      usedPromptTokens =
+        routed.result.promptTokens || estimateTokensFromChars(promptStr.length + SYSTEM_PROMPT.length);
+      usedCompletionTokens =
+        routed.result.completionTokens || estimateTokensFromChars(routed.result.text.length);
+      failoverEvents.push(...routed.failoverEvents);
+    }
+
+    params.telemetry.provider = resolvedProvider;
+    params.telemetry.reasoningModel = resolvedModel;
     params.telemetry.llmStatus = 'live';
-    params.telemetry.promptTokens +=
-      result.promptTokens || estimateTokensFromChars(promptStr.length + SYSTEM_PROMPT.length);
-    params.telemetry.completionTokens +=
-      result.completionTokens || estimateTokensFromChars(result.text.length);
+    params.telemetry.promptTokens += usedPromptTokens;
+    params.telemetry.completionTokens += usedCompletionTokens;
 
     if (failoverEvents.length > 0) {
       params.telemetry.notes.push(
-        `LLM failover used (${result.provider}:${result.model}) after: ${failoverEvents.join('; ')}`,
+        `LLM failover used (${resolvedProvider}:${resolvedModel}) after: ${failoverEvents.join('; ')}`,
       );
     }
 
-    const parsedRaw = extractJsonFromText<unknown>(result.text);
+    const parsedRaw = extractJsonFromText<unknown>(rawText);
     const parsed = ArchitectureAnalysisSchema.safeParse(parsedRaw);
     if (!parsed.success) {
       params.telemetry.notes.push(
@@ -475,16 +514,27 @@ export async function analyzeCodebaseWithAi(params: {
 
     if (validatedFindings.length > 0) {
       params.telemetry.notes.push(
-        `Live AI (${result.provider}:${result.model}) read ${codeSlices.length} high-signal file(s) and added ${validatedFindings.length} grounded logic/architecture finding(s).`,
+        `Live AI (${resolvedProvider}:${resolvedModel}) read ${codeSlices.length} high-signal file(s) and added ${validatedFindings.length} grounded logic/architecture finding(s).`,
       );
     } else {
       params.telemetry.notes.push(
-        `Live AI (${result.provider}:${result.model}) reviewed ${codeSlices.length} high-signal file(s) and project structure.`,
+        `Live AI (${resolvedProvider}:${resolvedModel}) reviewed ${codeSlices.length} high-signal file(s) and project structure.`,
       );
     }
 
     return { overview, aiFindings: validatedFindings };
   } catch (err) {
+    // Propagate metering/prepay errors so runMeteredAuditSession can release reservations and surface 402/503
+    if (
+      err &&
+      typeof err === 'object' &&
+      'statusCode' in err &&
+      ((err as { statusCode?: number }).statusCode === 402 ||
+        (err as { statusCode?: number }).statusCode === 503 ||
+        (err as { statusCode?: number }).statusCode === 429)
+    ) {
+      throw err;
+    }
     const msg = scrubSecrets(err instanceof Error ? err.message : 'AI analysis unavailable');
     params.telemetry.llmStatus = 'fallback_error';
     params.telemetry.notes.push(`AI deep review fallback (${msg.slice(0, 140)}).`);

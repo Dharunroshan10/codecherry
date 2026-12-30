@@ -17,5 +17,10 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node"]
   },
-  "include": ["server"]
+  "include": [
+    "server",
+    "src/lib/billing/plans.ts",
+    "src/lib/ai/rate-card.ts",
+    "src/lib/ai/metered-gateway.ts"
+  ]
 }

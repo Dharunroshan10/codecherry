@@ -525,15 +525,31 @@ export async function askLiveChat(params: {
 }> {
   const res = await apiFetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': `chat-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    },
     body: JSON.stringify({
       auditId: params.auditId ?? undefined,
       question: params.question,
       report: params.report ?? undefined,
     }),
   });
+  if (res.status === 402) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string; upgradeUrl?: string };
+    const err = new Error(payload.error || 'Insufficient AI chat credits.') as Error & {
+      statusCode?: number;
+      code?: string;
+      upgradeUrl?: string;
+    };
+    err.statusCode = 402;
+    err.code = 'INSUFFICIENT_CREDITS';
+    err.upgradeUrl = payload.upgradeUrl || '/billing';
+    throw err;
+  }
   if (!res.ok) {
-    throw new Error(`Live chat returned HTTP ${res.status}`);
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || `Live chat returned HTTP ${res.status}`);
   }
   return (await res.json()) as {
     answer: string;
@@ -544,6 +560,174 @@ export async function askLiveChat(params: {
     model?: string | null;
     provider?: string | null;
   };
+}
+
+export interface WalletApiSummary {
+  plan: 'free' | 'launch_pass' | 'pro_monthly';
+  scansAvailable: number;
+  fixUnlocksAvailable: number;
+  chatsAvailable: number;
+  aiBudgetPaiseAvailable?: number;
+  subscriptionStatus: 'none' | 'active' | 'pending' | 'halted' | 'cancelled';
+  currentPeriodEnd: string | null;
+  isAdmin?: boolean;
+  dbConfigured?: boolean;
+}
+
+export async function fetchWalletSummary(): Promise<WalletApiSummary | null> {
+  try {
+    const res = await apiFetch('/api/billing/wallet');
+    if (!res.ok) return null;
+    return (await res.json()) as WalletApiSummary;
+  } catch {
+    return null;
+  }
+}
+
+export async function createRazorpayOrder(planKey: 'launch_pass' | 'topup_pack'): Promise<{
+  orderId: string;
+  amountPaise: number;
+  currency: 'INR';
+  keyId: string;
+  planKey: 'launch_pass' | 'topup_pack';
+  planName: string;
+}> {
+  const res = await apiFetch('/api/billing/create-order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ planKey }),
+  });
+  const data = (await res.json()) as {
+    orderId?: string;
+    amountPaise?: number;
+    currency?: 'INR';
+    keyId?: string;
+    planKey?: 'launch_pass' | 'topup_pack';
+    planName?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.orderId) {
+    throw new Error(data.error || `Unable to create Razorpay order (HTTP ${res.status}).`);
+  }
+  return {
+    orderId: data.orderId,
+    amountPaise: data.amountPaise ?? 0,
+    currency: 'INR',
+    keyId: data.keyId ?? '',
+    planKey: data.planKey ?? planKey,
+    planName: data.planName ?? planKey,
+  };
+}
+
+export async function createRazorpaySubscription(): Promise<{
+  subscriptionId: string;
+  keyId: string;
+  planKey: 'pro_monthly';
+  planName: string;
+  amountPaise: number;
+}> {
+  const res = await apiFetch('/api/billing/create-subscription', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ planKey: 'pro_monthly' }),
+  });
+  const data = (await res.json()) as {
+    subscriptionId?: string;
+    keyId?: string;
+    planKey?: 'pro_monthly';
+    planName?: string;
+    amountPaise?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.subscriptionId) {
+    throw new Error(data.error || `Unable to create Razorpay subscription (HTTP ${res.status}).`);
+  }
+  return {
+    subscriptionId: data.subscriptionId,
+    keyId: data.keyId ?? '',
+    planKey: 'pro_monthly',
+    planName: data.planName ?? 'Pro Monthly',
+    amountPaise: data.amountPaise ?? 149_900,
+  };
+}
+
+export interface AdminMarginsApiData {
+  totalRevenuePaise: number;
+  totalRefundedPaise: number;
+  netRevenuePaise: number;
+  totalAiSpendPaise: number;
+  netGrossMarginPaise: number;
+  grossMarginPercent: number;
+  prepayTracker: {
+    estimatedPrepayPaiseRemaining: number;
+    lowBalanceAlertThresholdPaise: number;
+    lastAlertSentAt: string | null;
+    updatedAt: string;
+  };
+  perModelBreakdown: Array<{
+    modelName: string;
+    featureTag: string;
+    calls: number;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    costPaise: number;
+  }>;
+  recentLedger: Array<{
+    id: string;
+    userId: string;
+    creditType: string;
+    delta: number;
+    balanceAfter: number;
+    reason: string;
+    referenceId: string | null;
+    createdAt: string;
+  }>;
+  recentReservations: Array<{
+    id: string;
+    userId: string;
+    auditId: string | null;
+    creditType: string;
+    creditsHeld: number;
+    budgetPaiseHeld: number;
+    actualCostPaise: number | null;
+    status: string;
+    expiresAt: string;
+    createdAt: string;
+    closedAt: string | null;
+  }>;
+  todayIst: {
+    istDate: string;
+    revenuePaise: number;
+    aiCostPaise: number;
+    netMarginPaise: number;
+    grossMarginPercent: number;
+  };
+}
+
+export async function fetchAdminMargins(): Promise<AdminMarginsApiData> {
+  const res = await apiFetch('/api/admin/margins');
+  const data = (await res.json()) as AdminMarginsApiData & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Admin margins unavailable (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function recordManualPrepayTopUp(params: {
+  newRemainingPaise?: number;
+  addPaise?: number;
+  lowBalanceThresholdPaise?: number;
+}): Promise<void> {
+  const res = await apiFetch('/api/admin/prepay-topup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || `Prepay top-up failed (HTTP ${res.status}).`);
+  }
 }
 
 export async function trackUserActivity(params: {

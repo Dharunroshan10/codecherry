@@ -7,6 +7,7 @@ import {
   clearServerSession,
   dismissFindingApi,
   fetchPersistedAudits,
+  fetchWalletSummary,
   mapReportToScanSummary,
   startServerAuditUpload,
   startServerRescan,
@@ -15,6 +16,7 @@ import {
   streamLiveAnalyze,
   trackUserActivity,
   type AuditStreamEvent,
+  type WalletApiSummary,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
 import { authClient, getDisplayUser, signOutBetterAuth } from './lib/authClient';
@@ -34,6 +36,8 @@ import type {
   SecurityFinding,
   WorkspaceMode,
 } from './types/audit';
+import { AdminMarginsView } from './components/AdminMarginsView';
+import { BillingView } from './components/BillingView';
 import {
   ChatThread,
   type ActiveStatus,
@@ -165,11 +169,46 @@ export function App() {
   const [rescanning, setRescanning] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [wallet, setWallet] = useState<WalletApiSummary | null>(null);
+  const [billingNotice, setBillingNotice] = useState<string | null>(null);
+  const [routeView, setRouteView] = useState<'workspace' | 'billing' | 'admin_margins'>(() => {
+    if (typeof window === 'undefined') return 'workspace';
+    const p = window.location.pathname.replace(/\/+$/, '');
+    if (p === '/billing') return 'billing';
+    if (p === '/admin/margins') return 'admin_margins';
+    return 'workspace';
+  });
+
+  function navigateRoute(next: 'workspace' | 'billing' | 'admin_margins', notice?: string | null) {
+    setRouteView(next);
+    if (notice !== undefined) setBillingNotice(notice);
+    if (typeof window !== 'undefined') {
+      const targetPath =
+        next === 'billing' ? '/billing' : next === 'admin_margins' ? '/admin/margins' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  }
+
+  useEffect(() => {
+    const onPopState = () => {
+      const p = window.location.pathname.replace(/\/+$/, '');
+      if (p === '/billing') setRouteView('billing');
+      else if (p === '/admin/margins') setRouteView('admin_margins');
+      else setRouteView('workspace');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showLoginScreen = !authUser && !loginDismissed;
 
   useEffect(() => {
     if (showLoginScreen) return;
+    void fetchWalletSummary().then((w) => {
+      if (w) setWallet(w);
+    });
     void checkEngineHealth().then(async (h) => {
       const online = Boolean(h?.ok);
       setEngineOnline(online);
@@ -1004,10 +1043,20 @@ export function App() {
             citations: liveReply.citations,
           },
         ]);
+        void fetchWalletSummary().then((w) => {
+          if (w) setWallet(w);
+        });
         setStatus(null);
         return;
-      } catch {
+      } catch (err) {
         setStatus(null);
+        if (err && typeof err === 'object' && 'statusCode' in err && (err as { statusCode?: number }).statusCode === 402) {
+          void fetchWalletSummary().then((w) => {
+            if (w) setWallet(w);
+          });
+          navigateRoute('billing', err instanceof Error ? err.message : 'Upgrade to continue AI chat.');
+          return;
+        }
       }
     }
 
@@ -1043,9 +1092,20 @@ export function App() {
             citations: grounded.citations,
           },
         ]);
+        void fetchWalletSummary().then((w) => {
+          if (w) setWallet(w);
+        });
         setStatus(null);
         return;
-      } catch {
+      } catch (err) {
+        if (err && typeof err === 'object' && 'statusCode' in err && (err as { statusCode?: number }).statusCode === 402) {
+          setStatus(null);
+          void fetchWalletSummary().then((w) => {
+            if (w) setWallet(w);
+          });
+          navigateRoute('billing', err instanceof Error ? err.message : 'Upgrade to continue AI chat.');
+          return;
+        }
         // Fallback to local assistant reply
       }
     }
@@ -1193,10 +1253,27 @@ export function App() {
           sessionTitle={activeSession?.title ?? null}
           findingCount={activeSession?.scan?.findings.length ?? 0}
           engineOnline={engineOnline}
-          onNewScan={handleNewScan}
+          wallet={wallet}
+          onOpenBilling={() => navigateRoute('billing', null)}
+          onOpenAdminMargins={() => navigateRoute('admin_margins')}
+          onNewScan={() => {
+            navigateRoute('workspace', null);
+            handleNewScan();
+          }}
         />
 
-        {mode === 'report' ? (
+        {routeView === 'billing' ? (
+          <BillingView
+            wallet={wallet}
+            userEmail={authUser?.email ?? null}
+            userName={authUser?.name ?? null}
+            onWalletUpdated={setWallet}
+            highlightNotice={billingNotice}
+            onBack={() => navigateRoute('workspace', null)}
+          />
+        ) : routeView === 'admin_margins' ? (
+          <AdminMarginsView onBack={() => navigateRoute('workspace', null)} />
+        ) : mode === 'report' ? (
           <RankedReportView
             scan={activeSession?.scan ?? null}
             onStartScan={() => setMode('chat')}

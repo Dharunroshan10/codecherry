@@ -81,7 +81,7 @@ export function buildOpenAiProviderConfig(apiKey: string): LlmProviderConfig {
  */
 export function resolveAllLlmProviders(): LlmProviderConfig[] {
   const providers: LlmProviderConfig[] = [];
-  const geminiKey = process.env.GOOGLE_API_KEY?.trim() || null;
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)?.trim() || null;
   const nvidiaKey = (process.env.NVIDIA_API_KEY || process.env.NVIDIA_NIM_API_KEY)?.trim() || null;
   const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
   const openaiKey = process.env.OPENAI_API_KEY?.trim() || null;

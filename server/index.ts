@@ -11,6 +11,21 @@ import {
   isBetterAuthDbReady,
   isBetterAuthGoogleReady,
 } from './auth.ts';
+import {
+  createRazorpayOrderForUser,
+  createRazorpaySubscriptionForUser,
+  handleRazorpayWebhookEvent,
+  isAdminUser,
+  runReconciliationJob,
+  verifyCronSecretHeader,
+} from './billing/razorpayService.ts';
+import { defaultWalletStore } from './billing/walletStore.ts';
+import {
+  DailyBudgetCircuitOpenError,
+  InsufficientCreditsError,
+  PrepayExhaustedError,
+  RateLimitExceededError,
+} from '../src/lib/ai/metered-gateway.ts';
 import { answerGroundedChatFromReport, answerGroundedQuestion } from './chat/groundedChat.ts';
 import { loadDotEnv } from './envLoader.ts';
 import {
@@ -312,6 +327,27 @@ export function createApp(options?: {
     }
   });
 
+  // IMPORTANT: Razorpay webhook MUST receive exact raw bytes BEFORE express.json() alters req.body
+  app.post(
+    '/api/webhooks/razorpay',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    async (req: Request, res: Response, next: express.NextFunction) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}), 'utf8');
+        const outcome = await handleRazorpayWebhookEvent({
+          rawBody,
+          signatureHeader: req.header('x-razorpay-signature'),
+          eventIdHeader: req.header('x-razorpay-event-id'),
+        });
+        res.status(outcome.statusCode).json(outcome.body);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   // Capture rawBody for HMAC verification on billing webhook
   app.use(
     express.json({
@@ -558,18 +594,161 @@ export function createApp(options?: {
       report = req.body.report as AuditReport;
     }
 
-    const reply = await answerGroundedChatFromReport({ report, chunks, question });
     const reqUser = getRequestUser(req);
-    void recordUserActivity({
-      userId: reqUser.id,
-      isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
-      eventType: 'chat_asked',
-      sourceKind: report?.mode ?? 'chat',
-      targetLabel: report?.sourceLabel ?? 'General chat',
-      metadata: { auditId: auditId || null, questionPreview: question.slice(0, 140) },
-      ...extractRequestClientMeta(req),
-    });
-    res.json(reply);
+    try {
+      const reply = await answerGroundedChatFromReport({
+        report,
+        chunks,
+        question,
+        userId: reqUser.id,
+        idempotencyKey: req.header('idempotency-key') || undefined,
+      });
+      void recordUserActivity({
+        userId: reqUser.id,
+        isAuthenticated: reqUser.source === 'better-auth' || reqUser.source === 'supabase',
+        eventType: 'chat_asked',
+        sourceKind: report?.mode ?? 'chat',
+        targetLabel: report?.sourceLabel ?? 'General chat',
+        metadata: { auditId: auditId || null, questionPreview: question.slice(0, 140) },
+        ...extractRequestClientMeta(req),
+      });
+      res.json(reply);
+    } catch (err) {
+      if (err instanceof InsufficientCreditsError) {
+        res.status(402).json(err.toHttpPayload());
+        return;
+      }
+      if (err instanceof PrepayExhaustedError || err instanceof DailyBudgetCircuitOpenError) {
+        res.status(503).json({ code: err.code, error: err.message });
+        return;
+      }
+      if (err instanceof RateLimitExceededError) {
+        res.status(429).json({ code: err.code, error: err.message, retryAfterMs: err.retryAfterMs });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  // ---- Metered Wallet, Razorpay Checkout, Reconciliation Cron & Admin Margin Routes ----
+  app.get('/api/billing/wallet', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      if (!defaultWalletStore.isReady()) {
+        res.json({
+          plan: 'free',
+          scansAvailable: 0,
+          fixUnlocksAvailable: 1,
+          chatsAvailable: 3,
+          aiBudgetPaiseAvailable: 500,
+          subscriptionStatus: 'none',
+          currentPeriodEnd: null,
+          isAdmin: isAdminUser(reqUser.id),
+          dbConfigured: false,
+        });
+        return;
+      }
+      const wallet = await defaultWalletStore.getWalletSummary(reqUser.id);
+      res.json({
+        plan: wallet.plan,
+        scansAvailable: wallet.scansAvailable,
+        fixUnlocksAvailable: wallet.fixUnlocksAvailable,
+        chatsAvailable: wallet.chatsAvailable,
+        aiBudgetPaiseAvailable: wallet.aiBudgetPaiseAvailable,
+        subscriptionStatus: wallet.subscriptionStatus,
+        currentPeriodEnd: wallet.currentPeriodEnd,
+        isAdmin: isAdminUser(reqUser.id),
+        dbConfigured: true,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/create-order', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      const planKey = typeof req.body?.planKey === 'string' ? req.body.planKey.trim() : '';
+      if (planKey !== 'launch_pass' && planKey !== 'topup_pack') {
+        res.status(400).json({ error: 'Invalid planKey. Expected launch_pass or topup_pack.' });
+        return;
+      }
+      const order = await createRazorpayOrderForUser({
+        userId: reqUser.id,
+        planKey,
+      });
+      res.json(order);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/create-subscription', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      const sub = await createRazorpaySubscriptionForUser({
+        userId: reqUser.id,
+      });
+      res.json(sub);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/internal/cron/reconcile', async (req: Request, res: Response, next) => {
+    try {
+      if (!verifyCronSecretHeader(req.header('authorization'))) {
+        res.status(401).json({ error: 'Unauthorized cron request.' });
+        return;
+      }
+      const report = await runReconciliationJob();
+      res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/admin/margins', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      if (!isAdminUser(reqUser.id)) {
+        res.status(403).json({ error: 'Forbidden: admin access required.' });
+        return;
+      }
+      const overview = await defaultWalletStore.getAdminMarginsOverview();
+      res.json(overview);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/admin/prepay-topup', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      if (!isAdminUser(reqUser.id)) {
+        res.status(403).json({ error: 'Forbidden: admin access required.' });
+        return;
+      }
+      const newRemainingPaise =
+        req.body?.newRemainingPaise !== undefined ? Number(req.body.newRemainingPaise) : undefined;
+      const addPaise = req.body?.addPaise !== undefined ? Number(req.body.addPaise) : undefined;
+      const lowBalanceThresholdPaise =
+        req.body?.lowBalanceThresholdPaise !== undefined
+          ? Number(req.body.lowBalanceThresholdPaise)
+          : undefined;
+      if (newRemainingPaise === undefined && addPaise === undefined) {
+        res.status(400).json({ error: 'Provide either newRemainingPaise or addPaise.' });
+        return;
+      }
+      const updated = await defaultWalletStore.recordManualPrepayTopUp({
+        newRemainingPaise,
+        addPaise,
+        lowBalanceThresholdPaise,
+      });
+      res.json({ ok: true, prepayTracker: updated });
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.post('/api/activity', requireAuthMiddleware, async (req: Request, res: Response) => {

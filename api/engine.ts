@@ -16,6 +16,12 @@ import {
   isPgAuditStoreReady,
   listServerlessAuditsForUser,
 } from '../server/storage/pgAuditStore.ts';
+import {
+  DailyBudgetCircuitOpenError,
+  InsufficientCreditsError,
+  PrepayExhaustedError,
+  RateLimitExceededError,
+} from '../src/lib/ai/metered-gateway.ts';
 import type { AuditReport } from '../server/types.ts';
 
 const AnalyzeBodySchema = z.object({
@@ -335,6 +341,11 @@ export default async function handler(
         report,
         chunks,
         question: parsed.data.question,
+        userId,
+        idempotencyKey:
+          typeof req.headers['idempotency-key'] === 'string'
+            ? req.headers['idempotency-key']
+            : undefined,
       });
       void recordUserActivity({
         userId,
@@ -378,6 +389,24 @@ export default async function handler(
 
     sendJson(res, 404, { error: 'Not found.' });
   } catch (err) {
+    if (err instanceof InsufficientCreditsError) {
+      if (!res.headersSent) {
+        sendJson(res, 402, err.toHttpPayload());
+      }
+      return;
+    }
+    if (err instanceof PrepayExhaustedError || err instanceof DailyBudgetCircuitOpenError) {
+      if (!res.headersSent) {
+        sendJson(res, 503, { code: err.code, error: err.message });
+      }
+      return;
+    }
+    if (err instanceof RateLimitExceededError) {
+      if (!res.headersSent) {
+        sendJson(res, 429, { code: err.code, error: err.message, retryAfterMs: err.retryAfterMs });
+      }
+      return;
+    }
     const message = scrubSecrets(err instanceof Error ? err.message : 'Internal server error.');
     console.error('[api/engine] error:', message);
     if (!res.headersSent) {

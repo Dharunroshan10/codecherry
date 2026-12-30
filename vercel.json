@@ -5,8 +5,17 @@
     },
     "api/engine.ts": {
       "maxDuration": 60
+    },
+    "api/billing.ts": {
+      "maxDuration": 30
     }
   },
+  "crons": [
+    {
+      "path": "/api/internal/cron/reconcile",
+      "schedule": "*/10 * * * *"
+    }
+  ],
   "rewrites": [
     { "source": "/api/auth/:path*", "destination": "/api/auth" },
     { "source": "/api/health", "destination": "/api/engine" },
@@ -14,6 +23,12 @@
     { "source": "/api/chat", "destination": "/api/engine" },
     { "source": "/api/activity", "destination": "/api/engine" },
     { "source": "/api/audits", "destination": "/api/engine" },
-    { "source": "/api/audits/:path*", "destination": "/api/engine" }
+    { "source": "/api/audits/:path*", "destination": "/api/engine" },
+    { "source": "/api/billing/:path*", "destination": "/api/billing" },
+    { "source": "/api/webhooks/razorpay", "destination": "/api/billing" },
+    { "source": "/api/internal/cron/reconcile", "destination": "/api/billing" },
+    { "source": "/api/admin/:path*", "destination": "/api/billing" },
+    { "source": "/billing", "destination": "/index.html" },
+    { "source": "/admin/margins", "destination": "/index.html" }
   ]
 }

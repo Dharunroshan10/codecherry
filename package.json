@@ -10,10 +10,12 @@
     "dev:all": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "tsc --noEmit && vite build",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "test:billing": "vitest run tests/metered-gateway.test.ts",
     "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts server/__tests__/liveAnalyzer.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@supabase/supabase-js": "2.121.0",
     "@tailwindcss/vite": "4.3.5",
     "better-auth": "^1.7.32",
@@ -42,6 +44,7 @@
     "concurrently": "^10.1.0",
     "tsx": "^4.23.16",
     "typescript": "7.1.2",
-    "vite": "8.4.6"
+    "vite": "8.4.6",
+    "vitest": "^5.1.2"
   }
 }

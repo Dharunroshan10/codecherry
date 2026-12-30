@@ -1,9 +1,15 @@
+import crypto from 'node:crypto';
+import { defaultWalletStore } from '../billing/walletStore.ts';
 import { searchHybrid } from '../stage2/indexStore.ts';
 import {
   callRoutedLlmWithFailover,
   detectLlmConfig,
   resolveAllLlmProviders,
 } from '../stage4/llmRouter.ts';
+import {
+  isMasterGeminiConfigured,
+  runMeteredChatStream,
+} from '../../src/lib/ai/metered-gateway.ts';
 import type { AuditDatabase } from '../storage/database.ts';
 import type { AuditReport, ChatCitation, ChatResponse, CodeChunk } from '../types.ts';
 
@@ -51,10 +57,40 @@ export async function answerGroundedChatFromReport(params: {
   report: AuditReport | null;
   chunks: CodeChunk[];
   question: string;
+  userId?: string;
+  idempotencyKey?: string;
+  onChunk?: (chunk: string) => void | Promise<void>;
+  signal?: AbortSignal;
 }): Promise<ChatResponse> {
   const { report, chunks, question } = params;
+  const shouldMeter = Boolean(
+    params.userId && defaultWalletStore.isReady() && isMasterGeminiConfigured(),
+  );
 
   if (!report) {
+    if (shouldMeter && params.userId) {
+      const metered = await runMeteredChatStream({
+        userId: params.userId,
+        auditId: null,
+        idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
+        systemPrompt:
+          'You are CodeCherry, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
+        messages: [{ role: 'user', content: question }],
+        maxOutputTokens: 600,
+        signal: params.signal,
+        onChunk: params.onChunk ?? (() => undefined),
+      });
+      return {
+        answer: metered.text.trim(),
+        citations: [],
+        grounded: true,
+        unseenFilesRefused: [],
+        llmStatus: 'live',
+        model: metered.model,
+        provider: 'gemini',
+      };
+    }
+
     const providers = resolveAllLlmProviders();
     if (providers.length > 0) {
       try {
@@ -140,6 +176,58 @@ export async function answerGroundedChatFromReport(params: {
   const relevantFindings =
     matchedFindings.length > 0 ? matchedFindings.slice(0, 5) : report.findings.slice(0, 5);
 
+  const systemPrompt =
+    'You are CodeCherry, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.';
+
+  const groundedPrompt = JSON.stringify({
+    question,
+    repo: report.sourceLabel,
+    score: report.score,
+    mergeRiskScore: report.mergeRiskScore,
+    filesScanned: report.filesScanned,
+    architectureOverview: report.architectureOverview ?? null,
+    findings: relevantFindings.map((f) => ({
+      rank: f.rank,
+      severity: f.severity,
+      title: f.title,
+      file: f.file,
+      line: f.line,
+      summary: f.summary,
+      evidence: f.evidence,
+      fixEstimateUsd: f.fixEstimateUsd,
+      fixPrompt: f.fixPrompt.slice(0, 600),
+    })),
+    codeChunks: hits.slice(0, 5).map((h) => ({
+      file: h.chunk.file,
+      lines: `${h.chunk.startLine}-${h.chunk.endLine}`,
+      symbol: h.chunk.symbolName,
+      content: h.chunk.content.slice(0, 950),
+    })),
+  });
+
+  if (shouldMeter && params.userId) {
+    const metered = await runMeteredChatStream({
+      userId: params.userId,
+      auditId: report.id ?? null,
+      idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
+      systemPrompt,
+      messages: [{ role: 'user', content: groundedPrompt }],
+      maxOutputTokens: 900,
+      signal: params.signal,
+      onChunk: params.onChunk ?? (() => undefined),
+    });
+
+    return {
+      answer: metered.text.trim(),
+      citations,
+      grounded: true,
+      unseenFilesRefused: [],
+      llmStatus: 'live',
+      model: metered.model,
+      provider: 'gemini',
+    };
+  }
+
   const providers = resolveAllLlmProviders();
   if (providers.length > 0) {
     try {
@@ -149,33 +237,8 @@ export async function answerGroundedChatFromReport(params: {
         maxTokens: 900,
         timeoutMs: 18_000,
         temperature: 0.15,
-        system:
-          'You are CodeCherry, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.',
-        prompt: JSON.stringify({
-          question,
-          repo: report.sourceLabel,
-          score: report.score,
-          mergeRiskScore: report.mergeRiskScore,
-          filesScanned: report.filesScanned,
-          architectureOverview: report.architectureOverview ?? null,
-          findings: relevantFindings.map((f) => ({
-            rank: f.rank,
-            severity: f.severity,
-            title: f.title,
-            file: f.file,
-            line: f.line,
-            summary: f.summary,
-            evidence: f.evidence,
-            fixEstimateUsd: f.fixEstimateUsd,
-            fixPrompt: f.fixPrompt.slice(0, 600),
-          })),
-          codeChunks: hits.slice(0, 5).map((h) => ({
-            file: h.chunk.file,
-            lines: `${h.chunk.startLine}-${h.chunk.endLine}`,
-            symbol: h.chunk.symbolName,
-            content: h.chunk.content.slice(0, 950),
-          })),
-        }),
+        system: systemPrompt,
+        prompt: groundedPrompt,
       });
 
       return {

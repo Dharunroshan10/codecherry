@@ -1,4 +1,5 @@
-import { PanelLeftOpen, Plus } from 'lucide-react';
+import { BarChart3, PanelLeftOpen, Plus, Wallet } from 'lucide-react';
+import type { WalletApiSummary } from '../lib/apiClient';
 import type { WorkspaceMode } from '../types/audit';
 
 interface TopBarProps {
@@ -9,6 +10,9 @@ interface TopBarProps {
   sessionTitle: string | null;
   findingCount: number;
   engineOnline?: boolean;
+  wallet?: WalletApiSummary | null;
+  onOpenBilling?: () => void;
+  onOpenAdminMargins?: () => void;
   onNewScan: () => void;
 }
 
@@ -20,8 +24,18 @@ export function TopBar({
   sessionTitle,
   findingCount,
   engineOnline = false,
+  wallet = null,
+  onOpenBilling,
+  onOpenAdminMargins,
   onNewScan,
 }: TopBarProps) {
+  const planBadge =
+    wallet?.plan === 'pro_monthly'
+      ? 'Pro'
+      : wallet?.plan === 'launch_pass'
+        ? 'Launch'
+        : 'Free';
+
   return (
     <header className="topbar">
       <div className="topbar__left">
@@ -67,11 +81,38 @@ export function TopBar({
       </div>
 
       <div className="topbar__right">
+        {onOpenBilling && (
+          <button
+            type="button"
+            className="status-pill"
+            onClick={onOpenBilling}
+            title="View CodeCherry AI credit wallet & Razorpay plans"
+            style={{ cursor: 'pointer' }}
+          >
+            <Wallet size={13} strokeWidth={1.7} aria-hidden="true" />
+            <span>
+              {planBadge} · {wallet?.scansAvailable ?? 0} scans · {wallet?.chatsAvailable ?? 3} chats
+            </span>
+          </button>
+        )}
+
+        {wallet?.isAdmin && onOpenAdminMargins && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenAdminMargins}
+            aria-label="Open admin margins dashboard"
+            title="Admin Margins & Prepay Tracker"
+          >
+            <BarChart3 size={16} strokeWidth={1.6} aria-hidden="true" />
+          </button>
+        )}
+
         <span
           className="status-pill"
           title={
             engineOnline
-              ? 'Connected to live CodeCherry auditing engine (async queue, AST graph, hybrid index, DAST)'
+              ? 'Connected to live CodeCherry auditing engine (metered Gemini gateway, AST graph, DAST)'
               : 'Engine server offline — running browser-local static fallback'
           }
         >
