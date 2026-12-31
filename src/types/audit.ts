@@ -31,6 +31,84 @@ export type ReachabilityStatus =
   | 'INTERNAL_REACHABLE'
   | 'UNREACHABLE_DEAD_CODE';
 
+export type SpecialistDomain =
+  | 'auth_idor'
+  | 'billing_webhook'
+  | 'database_rls'
+  | 'injection_ssrf_xss'
+  | 'dast_runtime'
+  | 'supply_chain';
+
+export interface VerifierVerdict {
+  verified: boolean;
+  method:
+    | 'dual_deterministic_and_code'
+    | 'negative_control_passed'
+    | 'adversarial_llm_verified'
+    | 'deterministic_only';
+  negativeControlNotes: string;
+  corroboratingSignals: number;
+  refutedReason?: string | null;
+}
+
+export interface VaccinePatch {
+  unifiedDiff: string;
+  targetFile: string;
+  startLine: number;
+  endLine: number;
+  verificationCheck: string;
+  vaccineStatus: 'READY' | 'PR_OPENED' | 'VACCINE_VERIFIED' | 'PATCH_REJECTED';
+  prUrl?: string | null;
+  verifiedAt?: string | null;
+}
+
+export interface AttackChainHop {
+  step: number;
+  file: string;
+  line?: number;
+  role: 'entry' | 'pivot' | 'sink' | 'impact';
+  label: string;
+  findingId?: string;
+}
+
+export interface AttackChain {
+  id: string;
+  title: string;
+  severity: SeverityLevel;
+  exploitabilityScore: number;
+  entryPoint: string;
+  impactTarget: string;
+  hops: AttackChainHop[];
+  summary: string;
+  mitigationPriority: number;
+}
+
+export interface RoeAuditSummary {
+  source: string | null;
+  mode: 'safe_readonly' | 'authorized_deep';
+  allowedDomains: string[];
+  excludedPaths: string[];
+  maxDastPages: number;
+  maxTokenBudget: number;
+  blockedActionsCount: number;
+}
+
+export interface TrustCertificate {
+  certificateId: string;
+  targetLabel: string;
+  commitSha: string;
+  score: number;
+  grade: 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
+  status: 'PASS' | 'ACTION_REQUIRED';
+  criticalCount: number;
+  highCount: number;
+  attackChainCount: number;
+  verifiedFixesCount: number;
+  issuedAt: string;
+  signatureHmac: string;
+  badgeMarkdown: string;
+}
+
 export interface CodeContextLine {
   line: number;
   text: string;
@@ -157,6 +235,9 @@ export interface SecurityFinding {
   reachability?: ReachabilityStatus;
   entryPoints?: string[];
   isAiSlop?: boolean;
+  specialistDomain?: SpecialistDomain;
+  verifierVerdict?: VerifierVerdict;
+  vaccinePatch?: VaccinePatch;
 }
 
 export interface ArchitectureOverview {
@@ -195,6 +276,10 @@ export interface ScanSummary {
   mergeRiskScore?: number;
   blastRadiusSummary?: BlastRadiusSummary | null;
   architectureMermaid?: string;
+  attackChains?: AttackChain[];
+  attackChainMermaid?: string;
+  roePolicy?: RoeAuditSummary | null;
+  trustCertificate?: TrustCertificate | null;
   architectureOverview?: ArchitectureOverview | null;
   repoRulesLoaded?: string[];
   suppressedCount?: number;

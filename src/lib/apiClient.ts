@@ -1,15 +1,18 @@
 import type {
   ArchitectureOverview,
+  AttackChain,
   BlastRadiusSummary,
   ChatCitation,
   DismissedRuleRecord,
   LlmTelemetry,
   PromptVersionTelemetry,
+  RoeAuditSummary,
   ScanDepth,
   ScanSourceKind,
   ScanSummary,
   SecurityFinding,
   SkippedBreakdown,
+  TrustCertificate,
   VerificationSummary,
 } from '../types/audit';
 
@@ -50,6 +53,10 @@ export interface ServerAuditReport {
   mergeRiskScore?: number;
   blastRadiusSummary?: BlastRadiusSummary | null;
   architectureMermaid?: string;
+  attackChains?: AttackChain[];
+  attackChainMermaid?: string;
+  roePolicy?: RoeAuditSummary | null;
+  trustCertificate?: TrustCertificate | null;
   architectureOverview?: ArchitectureOverview | null;
   repoRulesLoaded?: string[];
   suppressedCount?: number;
@@ -128,6 +135,10 @@ export function mapReportToScanSummary(
     mergeRiskScore: report.mergeRiskScore ?? 0,
     blastRadiusSummary: report.blastRadiusSummary ?? null,
     architectureMermaid: report.architectureMermaid ?? '',
+    attackChains: report.attackChains ?? [],
+    attackChainMermaid: report.attackChainMermaid ?? '',
+    roePolicy: report.roePolicy ?? null,
+    trustCertificate: report.trustCertificate ?? null,
     architectureOverview: report.architectureOverview ?? null,
     repoRulesLoaded: report.repoRulesLoaded ?? [],
     suppressedCount: report.suppressedCount ?? 0,

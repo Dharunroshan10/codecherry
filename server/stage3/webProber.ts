@@ -1,8 +1,21 @@
 import { HostRateLimiter } from '../security/rateLimiter.ts';
+import { isUrlAllowedByRoe, type LoadedRoePolicy } from '../security/roePolicy.ts';
 import { safeFetch, SsrfError, type SsrfGuardOptions } from '../security/ssrfGuard.ts';
 import { scanFileForSecrets } from '../stage1/secretScanner.ts';
 import { computeFindingFingerprint } from '../storage/diffEngine.ts';
 import type { NormalizedFinding } from '../types.ts';
+
+function isUnsignedJwtCookie(cookieValue: string): boolean {
+  const parts = cookieValue.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const headerJson = Buffer.from(parts[0], 'base64url').toString('utf8');
+    const header = JSON.parse(headerJson) as { alg?: string };
+    return typeof header.alg === 'string' && header.alg.toLowerCase() === 'none';
+  } catch {
+    return false;
+  }
+}
 
 export interface Stage3Result {
   findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>>;
@@ -112,8 +125,9 @@ export async function runStage3WebProber(params: {
   maxPages?: number;
   maxDepth?: number;
   ssrfOptions?: SsrfGuardOptions;
+  roePolicy?: LoadedRoePolicy;
 }): Promise<Stage3Result> {
-  const maxPages = params.maxPages ?? 10;
+  const maxPages = Math.min(params.maxPages ?? 10, params.roePolicy?.maxDastPages ?? 10);
   const maxDepth = params.maxDepth ?? 2;
   const limiter = new HostRateLimiter(150);
   const findings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>> = [];
@@ -137,6 +151,19 @@ export async function runStage3WebProber(params: {
     startUrlObj = new URL(params.targetUrl.trim());
   } catch {
     throw new SsrfError(`Invalid target URL: ${params.targetUrl}`);
+  }
+
+  // Enforce Rules of Engagement allowedDomains before sending any packet
+  if (params.roePolicy && !isUrlAllowedByRoe(startUrlObj.toString(), params.roePolicy)) {
+    notes.push(`Blocked DAST probe for ${startUrlObj.origin}: not listed in RoE allowedDomains.`);
+    return {
+      findings,
+      pagesCrawled: 0,
+      bundlesScanned: 0,
+      discoveredEndpoints: [],
+      ownershipVerified: false,
+      notes,
+    };
   }
 
   // Flag plain HTTP root URL immediately
@@ -320,7 +347,26 @@ export async function runStage3WebProber(params: {
             : [];
 
       for (const cookie of setCookies) {
-        const cookieName = cookie.split('=')[0]?.trim() || 'session';
+        const pair = cookie.split(';')[0] ?? '';
+        const eqIdx = pair.indexOf('=');
+        const cookieName = (eqIdx > 0 ? pair.slice(0, eqIdx) : pair).trim() || 'session';
+        const cookieVal = eqIdx > 0 ? pair.slice(eqIdx + 1).trim() : '';
+        if (cookieVal && isUnsignedJwtCookie(cookieVal)) {
+          pushFinding(
+            makeDastFinding({
+              ruleId: 'dast-unsigned-jwt-cookie',
+              severity: 'CRITICAL',
+              confidence: 0.96,
+              category: 'Auth',
+              title: `Auth cookie "${cookieName}" carries an unsigned JWT (alg: none)`,
+              summary: 'An unsigned JWT lets any attacker modify user_id or role claims inside their cookie and impersonate admins.',
+              file: finalUrl,
+              snippet: `Set-Cookie: ${cookieName}=<unsigned JWT alg:none>`,
+              evidence: `Decoded base64url header of cookie "${cookieName}" declared alg: "none".`,
+              fixEstimateUsd: 120,
+            }),
+          );
+        }
         const lower = cookie.toLowerCase();
         const missing: string[] = [];
         if (!lower.includes('httponly')) missing.push('HttpOnly');
@@ -439,6 +485,83 @@ export async function runStage3WebProber(params: {
     }
   }
 
+  // Safe, read-only SaaS exposure probes (/.env, /.git/HEAD, /openapi.json, /swagger.json)
+  const sensitivePaths: Array<{
+    path: string;
+    ruleId: string;
+    severity: NormalizedFinding['severity'];
+    title: string;
+    summary: string;
+    matchBody: (body: string, contentType: string) => boolean;
+    fixEstimateUsd: number;
+  }> = [
+    {
+      path: '/.env',
+      ruleId: 'dast-exposed-dotenv',
+      severity: 'CRITICAL',
+      title: 'Live site publicly exposes its .env secret file',
+      summary: 'Anyone can download your environment variables (API keys, DB credentials, webhook secrets) with a single GET /.env request.',
+      matchBody: (body) => /^(?:[A-Z0-9_]{3,}(?:KEY|SECRET|TOKEN|PASSWORD|URL)\s*=)/m.test(body),
+      fixEstimateUsd: 120,
+    },
+    {
+      path: '/.git/HEAD',
+      ruleId: 'dast-exposed-git-head',
+      severity: 'CRITICAL',
+      title: 'Live site publicly exposes the .git directory',
+      summary: 'Attackers can reconstruct your entire source code, commit history, and any previously committed secrets from /.git/.',
+      matchBody: (body) => /^ref:\s+refs\/heads\//m.test(body.trim()),
+      fixEstimateUsd: 100,
+    },
+    {
+      path: '/openapi.json',
+      ruleId: 'dast-exposed-api-schema',
+      severity: 'LOW',
+      title: 'Public OpenAPI schema (/openapi.json) is accessible without auth',
+      summary: 'Public API specs give attackers a complete map of internal routes, parameters, and admin endpoints.',
+      matchBody: (body, ct) => ct.includes('json') && /"openapi"\s*:|"paths"\s*:/i.test(body),
+      fixEstimateUsd: 30,
+    },
+    {
+      path: '/swagger.json',
+      ruleId: 'dast-exposed-api-schema',
+      severity: 'LOW',
+      title: 'Public Swagger schema (/swagger.json) is accessible without auth',
+      summary: 'Public API specs give attackers a complete map of internal routes, parameters, and admin endpoints.',
+      matchBody: (body, ct) => ct.includes('json') && /"swagger"\s*:|"paths"\s*:/i.test(body),
+      fixEstimateUsd: 30,
+    },
+  ];
+
+  for (const probe of sensitivePaths) {
+    await limiter.wait(startUrlObj.host);
+    try {
+      const probeUrl = `${startUrlObj.origin}${probe.path}`;
+      const { response } = await safeFetch(probeUrl, { method: 'GET' }, { ...params.ssrfOptions, timeoutMs: 4000 });
+      if (!response.ok) continue;
+      const body = (await response.text()).slice(0, 8192);
+      const ct = (response.headers.get('content-type') || '').toLowerCase();
+      if (probe.matchBody(body, ct)) {
+        pushFinding(
+          makeDastFinding({
+            ruleId: probe.ruleId,
+            severity: probe.severity,
+            confidence: 0.95,
+            category: 'Exposure',
+            title: probe.title,
+            summary: probe.summary,
+            file: probeUrl,
+            snippet: `HTTP ${response.status} ${probeUrl}`,
+            evidence: `Read-only GET probe on ${probe.path} returned HTTP ${response.status} with matching exposure signature.`,
+            fixEstimateUsd: probe.fixEstimateUsd,
+          }),
+        );
+      }
+    } catch {
+      // ignore unreachable probe path
+    }
+  }
+
   // Ownership-gated read-only endpoint & PostgREST metadata checks (NO PII retrieval, NO destructive methods)
   if (ownershipVerified) {
     notes.push('Domain ownership verified — ran safe, read-only metadata checks on discovered endpoints.');
@@ -446,6 +569,37 @@ export async function runStage3WebProber(params: {
       await limiter.wait(startUrlObj.host);
       try {
         const epUrl = new URL(ep, startUrlObj.origin).toString();
+        if (ep === '/graphql' && params.roePolicy?.mode === 'authorized_deep') {
+          const { response: gqlRes } = await safeFetch(
+            epUrl,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query: '{ __schema { queryType { name } } }' }),
+            },
+            { ...params.ssrfOptions, timeoutMs: 4000 },
+          );
+          if (gqlRes.ok) {
+            const gqlBody = await gqlRes.text();
+            if (gqlBody.includes('__schema')) {
+              pushFinding(
+                makeDastFinding({
+                  ruleId: 'dast-graphql-introspection',
+                  severity: 'MEDIUM',
+                  confidence: 0.92,
+                  category: 'Exposure',
+                  title: 'GraphQL introspection is enabled in production',
+                  summary: 'Introspection lets attackers enumerate every query, mutation, and private field in your GraphQL schema.',
+                  file: epUrl,
+                  snippet: 'POST /graphql { __schema { queryType { name } } } -> 200',
+                  evidence: 'Ownership-verified read-only introspection probe returned schema metadata.',
+                  fixEstimateUsd: 45,
+                }),
+              );
+            }
+          }
+          continue;
+        }
         const { response } = await safeFetch(epUrl, { method: 'HEAD' }, { ...params.ssrfOptions, timeoutMs: 4000 });
         if (response.ok && !/health|public|status/i.test(ep)) {
           notes.push(`Read-only HEAD check returned HTTP ${response.status} on ${ep} (verify auth enforcement server-side).`);

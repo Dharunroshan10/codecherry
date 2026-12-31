@@ -6,6 +6,7 @@ import { getBetterAuthInstance, isBetterAuthDbReady } from '../server/auth.ts';
 import { answerGroundedChatFromReport } from '../server/chat/groundedChat.ts';
 import { runLiveAnalysisStream } from '../server/pipeline/liveAnalyzer.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
+import { renderTrustBadgeSvg } from '../server/security/trustCertificate.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from '../server/stage4/llmRouter.ts';
 import {
   extractRequestClientMeta,
@@ -221,6 +222,24 @@ export default async function handler(
         return;
       }
       sendJson(res, 200, found.report);
+      return;
+    }
+
+    // 3b. Signed SVG Trust Certificate Badge (`GET /api/certificates/:auditId/badge.svg`)
+    const badgeMatch = pathname.match(/^\/api\/certificates\/([^/]+)\/badge\.svg$/);
+    if (method === 'GET' && badgeMatch) {
+      const { userId } = await resolveUserIdentity(req, res);
+      const auditId = decodeURIComponent(badgeMatch[1]);
+      const found = await getServerlessAuditForUser(auditId, userId);
+      if (!found?.report?.trustCertificate) {
+        sendJson(res, 404, { error: 'Trust certificate not found.' });
+        return;
+      }
+      const svg = renderTrustBadgeSvg(found.report.trustCertificate);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(svg);
       return;
     }
 

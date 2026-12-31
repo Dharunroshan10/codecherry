@@ -9,12 +9,19 @@ import { computeSuppressionHash, loadRepoRules } from '../ingestion/repoRulesLoa
 import { cleanupSandbox } from '../security/archiveSandbox.ts';
 import { safeLog, scrubSecrets } from '../security/logScrubber.ts';
 import {
+  isPathAllowedByRoe,
+  loadRoePolicyFromFiles,
+  summarizeRoePolicy,
+} from '../security/roePolicy.ts';
+import { issueTrustCertificate } from '../security/trustCertificate.ts';
+import {
   computeEntrypointReachability,
   scanForAiSlop,
   verifyReachabilityWithLlm,
 } from '../stage1/aiSlopAndReachability.ts';
 import { runStage1Deterministic } from '../stage1/index.ts';
 import { parseFileAst } from '../stage2/astParser.ts';
+import { buildAttackChains } from '../stage2/attackChainBuilder.ts';
 import {
   buildWholeCodebaseGraph,
   classifySemanticStack,
@@ -31,6 +38,8 @@ import { LlmGateway } from '../stage4/llmGateway.ts';
 import { detectLlmConfig } from '../stage4/llmRouter.ts';
 import { runPass2Architecture } from '../stage4/pass2Architecture.ts';
 import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
+import { runDeterministicNegativeControlVerifier } from '../stage4/specialistPipeline.ts';
+import { attachVerifiedVaccinePatches } from '../vaccine/vaccineEngine.ts';
 import type { AuditDatabase } from '../storage/database.ts';
 import { computeVerificationDiff } from '../storage/diffEngine.ts';
 import type {
@@ -432,9 +441,17 @@ export async function executeAuditPipeline(
       notes.push(`Suppressed ${suppressedCount} finding(s) via Team Memory / repository rules.`);
     }
 
-    // Feature 5B: Deterministic dead-code pruning BEFORE AI calls (protect API credits on all tiers)
+    // Feature 5B: Deterministic dead-code pruning + Rules of Engagement + Negative-Control Verifier
+    const roePolicy = loadRoePolicyFromFiles(collectedFiles);
+    let roeBlockedCount = 0;
+    const roeFilteredCandidates = unsuppressedCandidates.filter((c) => {
+      if (isPathAllowedByRoe(c.file, roePolicy)) return true;
+      roeBlockedCount++;
+      return false;
+    });
+
     const reachVerified = await verifyReachabilityWithLlm({
-      findings: unsuppressedCandidates,
+      findings: roeFilteredCandidates,
       repoRules,
       llmConfig: { ...llmConfig, provider: 'none' },
       telemetry,
@@ -445,15 +462,26 @@ export async function executeAuditPipeline(
       );
     }
 
+    const negVerified = runDeterministicNegativeControlVerifier({
+      files: collectedFiles,
+      symbols: allSymbols,
+      findings: reachVerified.verifiedFindings,
+    });
+    if (negVerified.refutedFindings.length > 0) {
+      notes.push(
+        `Negative-Control Verifier refuted ${negVerified.refutedFindings.length} mitigated false-positive hit(s).`,
+      );
+    }
+
     // Feature 1 & Feature 3: Whole-Codebase Dependency Graph, Blast Radius, Merge Risk Score & Mermaid Diagram
     const graphResult = buildWholeCodebaseGraph({
       files: collectedFiles,
       symbols: allSymbols,
       edges: allEdges,
-      findings: reachVerified.verifiedFindings,
+      findings: negVerified.verifiedFindings,
     });
 
-    const enrichedCandidates = reachVerified.verifiedFindings.map((f) => {
+    const enrichedCandidates = negVerified.verifiedFindings.map((f) => {
       const blast = graphResult.blastByFile.get(f.file);
       const semanticStack = blast?.stack ?? classifySemanticStack(f.file, f.category);
       const findingRiskScore = computeFindingRiskScore({ finding: f, blast });
@@ -511,11 +539,30 @@ export async function executeAuditPipeline(
       telemetry,
     });
 
+    const vaccined = attachVerifiedVaccinePatches({
+      files: collectedFiles,
+      symbols: allSymbols,
+      findings: hybrid.findings,
+    });
+    if (vaccined.verifiedCount > 0) {
+      notes.push(
+        `CodeCherry Vaccine verified ${vaccined.verifiedCount} surgical patch diff(s) via in-memory re-scan.`,
+      );
+    }
+
     const synthesized = runPass3Synthesis({
-      candidates: hybrid.findings,
+      candidates: vaccined.findings,
       falsePositiveKeys: new Set(),
       confidenceOverrides: new Map(),
       repoGuidance: repoRules.customGuidance,
+    });
+
+    const attackChainResult = buildAttackChains({
+      files: collectedFiles,
+      symbols: allSymbols,
+      edges: allEdges,
+      blastByFile: graphResult.blastByFile,
+      findings: synthesized.findings,
     });
 
     // Verification Loop — Cross-run Fingerprint Diffing
@@ -539,6 +586,17 @@ export async function executeAuditPipeline(
     }
 
     const now = new Date().toISOString();
+    const trustCertificate = issueTrustCertificate({
+      auditId,
+      targetLabel: sourceLabel,
+      commitSha,
+      score: synthesized.score,
+      counts: synthesized.counts,
+      attackChainCount: attackChainResult.chains.length,
+      verifiedFixesCount: vaccined.verifiedCount,
+      issuedAt: now,
+    });
+
     const finalReport: AuditReport = {
       ...existing,
       repoId,
@@ -558,6 +616,10 @@ export async function executeAuditPipeline(
       mergeRiskScore: graphResult.summary.mergeRiskScore,
       blastRadiusSummary: graphResult.summary,
       architectureMermaid: graphResult.mermaidFlowchart,
+      attackChains: attackChainResult.chains,
+      attackChainMermaid: attackChainResult.mermaid,
+      roePolicy: summarizeRoePolicy(roePolicy, roeBlockedCount),
+      trustCertificate,
       repoRulesLoaded: repoRules.sources,
       suppressedCount,
       unreachableFilteredCount: reachVerified.filteredUnreachableCount,

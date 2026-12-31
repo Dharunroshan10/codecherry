@@ -1,8 +1,12 @@
 {
   "name": "codecherry",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
+  "license": "Apache-2.0",
   "type": "module",
+  "bin": {
+    "codecherry": "./bin/codecherry.ts"
+  },
   "scripts": {
     "dev": "vite",
     "server": "tsx watch server/index.ts",
@@ -10,8 +14,10 @@
     "dev:all": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "tsc --noEmit && vite build",
     "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "benchmark": "tsx benchmarks/codecherry-bench/runBenchmark.ts",
+    "scan:cli": "tsx bin/codecherry.ts",
     "test:billing": "vitest run tests/metered-gateway.test.ts",
-    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts server/__tests__/liveAnalyzer.test.ts",
+    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts server/__tests__/liveAnalyzer.test.ts server/__tests__/sovereignV2.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

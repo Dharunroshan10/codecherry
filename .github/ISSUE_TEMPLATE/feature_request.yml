@@ -1,0 +1,19 @@
+name: Feature request
+description: Propose a new SaaS security rule, specialist check, or integration.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / security gap
+      description: What real SaaS risk or developer workflow does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Include both a vulnerable example and a safe negative-control example if proposing a rule.
+    validations:
+      required: true

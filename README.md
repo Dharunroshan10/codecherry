@@ -15,50 +15,79 @@
   <img src="https://img.shields.io/badge/Queues-BullMQ%20%2B%20Redis-DC382D?logo=redis&logoColor=white" alt="BullMQ and Redis" />
   <img src="https://img.shields.io/badge/Vector%20Index-pgvector%20%2F%20SQLite-336791?logo=postgresql&logoColor=white" alt="pgvector and SQLite" />
   <img src="https://img.shields.io/badge/GitHub%20App-HMAC%20Webhooks-181717?logo=github&logoColor=white" alt="GitHub App" />
-  <img src="https://img.shields.io/badge/Tests-18%2F18%20Passing-0E6B47" alt="18/18 Tests Passing" />
+  <img src="https://img.shields.io/badge/Bench-32%2F32%20%28100%25%20F1%29-0E6B47" alt="CodeCherry-Bench v2 100% F1" />
+  <img src="https://img.shields.io/badge/Vaccine-12%2F12%20Verified-0E6B47" alt="Vaccine 12/12 Verified" />
+  <img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="Apache 2.0 License" />
 </p>
 
 <p align="center">
-  <a href="#why-codecherry-comparison-with-coderabbit--codeant-ai">Comparison</a> &middot;
+  <a href="#codecherry-v2-verified-benchmark">Benchmark</a> &middot;
+  <a href="#why-codecherry-comparison-with-decepticon-coderabbit--codeant-ai">Comparison</a> &middot;
+  <a href="#zero-install-cli--github-action">CLI &amp; CI</a> &middot;
   <a href="#system-architecture">Architecture</a> &middot;
-  <a href="#queue-topology--llm-gateway">Queue Topology</a> &middot;
-  <a href="#github-pr-automation-flow">GitHub PR Flow</a> &middot;
-  <a href="#flagship-features">Features</a> &middot;
   <a href="#api-reference">API Reference</a> &middot;
-  <a href="#quick-start">Quick Start</a> &middot;
-  <a href="GITHUB_APP_SETUP.md">GitHub App Setup</a>
+  <a href="SECURITY.md">Security Policy</a> &middot;
+  <a href="CONTRIBUTING.md">Contributing</a> &middot;
+  <a href="docs/adr/0001-two-layer-hybrid-and-vaccine-loop.md">ADR-0001</a>
 </p>
 
 ---
 
-CodeCherry scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan runs deterministic static, secret, dependency, AST, and AI-slop analyzers **first**, computes transitive **Blast Radius** and a **0–100 Merge Risk Score**, filters unreachable dead code before spending tokens, and returns ranked plain-English findings paired with **copy-pasteable fix prompts** tailored for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
-
-<p align="center">
-  <img src="docs/screenshots/report-architecture.png" alt="CodeCherry live report view showing Mermaid SVG architecture walkthrough, semantic stacks, and red/green diff finding cards" width="100%" />
-  <br />
-  <sub>Live CodeCherry report view from a self-audit of this workspace — SVG architecture walkthrough, Semantic Stack grouping, red/green diff hunk, reachability badges, Merge Risk score, and Blast Radius telemetry.</sub>
-</p>
+CodeCherry v2 scans **1,000+ file repositories**, **uploaded `.zip`/folder archives**, **live web URLs**, and **GitHub Pull Requests** without dumping entire repos into an LLM. Every scan enforces **Rules of Engagement (`codecherry.roe.json`)**, runs `$0` deterministic static, secret, dependency, taint-SAST, AST, AI-slop, and safe DAST checks **first**, refutes mitigated false positives via an **Independent Negative-Control Verifier**, traces **Multi-Hop Attack Chains**, generates & **re-scans surgical Vaccine patches** (`VACCINE_VERIFIED`), and issues an **HMAC-signed Trust Certificate & SVG Badge** alongside copy-pasteable fix prompts for **Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex**.
 
 ---
 
-## Why CodeCherry? (Comparison with CodeRabbit & CodeAnt AI)
+## CodeCherry v2 Verified Benchmark
+
+Measured live with `npm run benchmark` (`benchmarks/codecherry-bench/runBenchmark.ts`) — **100% reproducible, zero mocks, `$0` AI tokens**:
+
+| Metric | Measured Result (`latest-results.json`) |
+| --- | --- |
+| **Total Cases** | **32** (22 vulnerable SaaS cases + 10 safe negative controls) |
+| **TP / FN / FP / TN** | **22 / 0 / 0 / 10** |
+| **Recall** | **100%** |
+| **Precision** | **100%** *(0 false positives across all 10 negative controls)* |
+| **F1 Score** | **100%** |
+| **Closed-Loop Vaccine Verified Fixes** | **12 / 12 (100%)** *(in-memory patch + re-scan proven)* |
+| **Multi-Hop Attack Chains Detected** | **2 / 2 (100%)** |
+| **Total Runtime / AI Spend** | **106 ms / $0** |
+
+> *Transparency note:* `CodeCherry-Bench v2` is a deterministic SaaS-codebase benchmark (RLS, SQLi, NoSQLi, CMDi, SSRF, XSS, Stripe/Razorpay webhooks, price tampering, IDOR, JWT `decode`/`alg:none`, Open Redirect, Mass Assignment, Prototype Pollution, CORS, TLS, Secrets, Attack Chains) — not directly comparable to long-running black-box CTF/pentest benchmarks like XBOW.
+
+---
+
+## Zero-Install CLI & GitHub Action
+
+```bash
+# Terminal summary + Trust Certificate Grade
+npx tsx bin/codecherry.ts scan .
+
+# CI gate: emit SARIF 2.1.0 for GitHub Security tab & fail PRs on Critical
+npx tsx bin/codecherry.ts scan . --sarif --fail-on critical > codecherry.sarif
+
+# Machine-readable JSON report including Attack Chains & verified Vaccine diffs
+npx tsx bin/codecherry.ts scan . --json
+```
+
+Drop [`.github/workflows/codecherry-ci.yml`](.github/workflows/codecherry-ci.yml) into any repo to gate Pull Requests automatically with zero LLM token cost.
+
+---
+
+## Why CodeCherry? (Comparison with Decepticon, CodeRabbit & CodeAnt AI)
 
 **CodeRabbit** and **CodeAnt AI** are built primarily for engineering teams managing pull requests and CI pipelines inside enterprise DevSecOps workflows. **CodeCherry** is built from the ground up for **AI-assisted founders** (Lovable, Bolt, Replit, Cursor) and lean product teams who need an instant, zero-jargon security scorecard, live-app verification, and **copy-pasteable prompts to fix issues safely** without paying per-seat engineering team pricing or dumping entire repos into LLMs.
 
-| Capability | **CodeCherry** | **CodeRabbit** | **CodeAnt AI** |
-| --- | --- | --- | --- |
-| **Primary Audience** | Non-technical / AI-first founders & solo builders (plus dev teams) | Software engineering teams reviewing daily PRs | Engineering & DevSecOps orgs standardizing AppSec + quality |
-| **How You Start a Scan** | **Upload folder / `.zip`, paste a Live URL, paste a public repo, or connect GitHub PRs** (chat-first UI, no mandatory IDE setup) | Connect Git provider PRs (GitHub, GitLab, Bitbucket, Azure DevOps) + CLI / IDE | Connect Git provider PRs & CI/CD pipelines + IDE / CLI |
-| **Live App DAST Probing** | **Built-in Stage 3 Live URL Prober** — crawls rendered routes, headers, CSP, CORS, cookies, JS bundle secrets, source maps, & read-only RLS exposure, correlated back to code | SAST / SCA / AST in-pipeline only (no external live-URL DAST crawler) | Code/config pipeline focus (SAST, Secrets, IaC, SCA) rather than live-URL DAST |
-| **Output & Actionability** | **0–100 Safety Score + Merge Risk Score**, plain-English business impact, fair fix estimate, & **1-click surgical Fix Prompts** for Antigravity, Cursor, Claude Code, Lovable, Bolt, Replit, and Codex | Engineer-focused line-by-line PR comments, summaries, and inline code diff suggestions | Engineer/AppSec dashboards, PR comments, quality gates, and automated fix PRs |
-| **LLM Cost & Token Control** | **Strict 2-Layer Hybrid Architecture**: Layer 1 runs deterministic SAST, secrets, CVEs, AI Slop, AST & DAST at **`$0` AI spend** first; Free plan stops cleanly at `$0`. Layer 2 sends only `<= 3,500`-token context slices | Managed AI PR review + integrated static linters; Deep Scan / cloud runs consume plan usage | Multi-scanner static pipeline + AI review & autofix credits/quotas |
-| **Hallucination Guardrails** | **3-Pass Pipeline (Pass A Triage → Pass B Reasoning → Pass C Cross-Family Judge)** + confidence `>= 0.75` gate, real file/line existence checks, truncation packet splitting, & strict Zod retry | AST context + static analyzer grounding + repository learnings | Reachability / exploitability filtering (`SAST` & `SCA`) + custom org rules |
-| **Blast Radius & Architecture Map** | **Transitive AST caller Blast Radius** + **5 Semantic Stacks** (`Data Layer` → `Auth & Billing` → `API` → `UI` → `Config`) + **SVG Mermaid architecture walkthrough** | AST call-graph, PR sequence diagrams, Attack Surface & Blast Radius (Advanced tier) | Call-graph SCA reachability, dead-code & complexity tracking |
-| **Vibe-Code & "AI Slop" Checks** | **Built-in `$0` AI Slop detector** (empty `catch {}`, leftover mock arrays in prod paths, unused exports, duplicate helpers) + Supabase RLS & Stripe webhook signature/idempotency rules | General linters & code smell rules configurable via `.coderabbit.yaml` | Dedicated Code Quality metrics (dead code, duplicates, complexity, coverage gates) |
-| **Team Memory & Repo Rules** | **`Dismiss & Learn`** SHA-256 `(file + rule + symbol)` persistent team memory + reads **`AGENTS.md`, `CLAUDE.md`, `.auditrules.yaml`** | Learns from PR review feedback + reads `.coderabbit.yaml`, `CLAUDE.md`, rules files | Natural-language custom review rules + Jira / Linear / Slack SLA tracking |
-| **Model Failover & Control** | **Multi-provider BYO & automatic failover** (e.g. Google Gemini primary → automatic **NVIDIA NIM** failover on quota/429; supports OpenAI & Anthropic) | Managed closed SaaS model routing | Managed SaaS model routing (Enterprise VPC / on-prem options) |
-| **Self-Hosting & Infrastructure** | **Open, self-hostable TypeScript + Node 24 stack** — zero-config embedded SQLite or Docker Redis (BullMQ) + `pgvector` + `--network=none` sandbox | Cloud SaaS (Enterprise self-hosted tier) | Cloud SaaS (Enterprise on-prem / VPC tier) |
-| **Pricing Model** | **Founder-friendly usage tiers** (`$0` deterministic Layer 1 scorecard; pay-per-audit / solo scaling instead of per-developer seat bloat) | Per-developer monthly seats (`~$24–$30/dev/mo` Essentials; `~$72–$90/dev/mo` Advanced for CodeRabbit Secure) | Per-developer monthly seats (Free up to 10 devs / 250k LOC; `~$24/dev/mo` per module; `~$40/dev/mo` bundled) |
+| Capability | **CodeCherry v2** | **Decepticon** | **CodeRabbit** | **CodeAnt AI** |
+| --- | --- | --- | --- | --- |
+| **Primary Audience** | SaaS developers & AI-app founders | Red-team pentesters (Kali/Docker) | PR review engineering teams | Enterprise DevSecOps orgs |
+| **Setup & Scan Time** | **106 ms CLI / instant Web / PR App** | Docker Compose + Kali + Neo4j (5–45 min) | Git PR / IDE setup | Git PR / CI pipeline |
+| **Closed-Loop Fix → Re-Verify ("Vaccine")** | **Shipped** (`VACCINE_VERIFIED` diff + GitHub Fix PR helper) | Roadmap only (`offensive-vaccine.md`) | Inline diff suggestions | Auto-fix PRs |
+| **Multi-Hop Attack Chains** | **AST + DAST Kill-Chain Graph & Mermaid** | Neo4j Red-Team Attack Graph | Attack Surface (Advanced) | SCA call-graph |
+| **Negative-Control Verifier** | **Deterministic `$0` verifier + Fresh-Context Specialists** | Independent `finding_verifier` agent | AST + repo learnings | Reachability filtering |
+| **Rules of Engagement (RoE)** | **`codecherry.roe.json` / `.codecherry.yml`** | `plan/roe.json` | `.coderabbit.yaml` | Org policy rules |
+| **Live App DAST Probing** | **Safe SSRF-pinned prober (`/.env`, `/.git/HEAD`, CORS, JWT, GraphQL)** | Full Kali offensive suite | None | None |
+| **LLM Cost Control** | **`$0` Layer 1 + Metered Gemini Hold-and-Settle Gateway** | 60k–300k tokens/run | Per-seat SaaS quota | Per-seat SaaS quota |
+| **Signed Trust Certificate** | **HMAC-SHA256 Grade A+–F & SVG Badge** | Engagement reports | PR check status | Compliance dashboards |
 
 ### Key Differentiators at a Glance
 

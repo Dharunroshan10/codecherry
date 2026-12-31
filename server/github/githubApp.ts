@@ -89,7 +89,7 @@ export class GithubAppClient {
   constructor(public readonly config: GithubAppConfig) {}
 
   private async request<T>(params: {
-    method: 'GET' | 'POST' | 'PATCH';
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT';
     path: string;
     bearer: string;
     body?: unknown;
@@ -282,6 +282,90 @@ export class GithubAppClient {
       bearer: token,
       body: this.checkRunBody(input, false),
     });
+  }
+
+  /**
+   * Closed-Loop CodeCherry Vaccine: opens a 1-click surgical fix Pull Request on GitHub
+   * containing only the verified patch diff on a dedicated `codecherry/vaccine-*` branch.
+   */
+  async createVaccineFixPullRequest(params: {
+    installationId: number;
+    owner: string;
+    repo: string;
+    baseBranch: string;
+    branchName: string;
+    filePath: string;
+    updatedContent: string;
+    commitMessage: string;
+    prTitle: string;
+    prBody: string;
+  }): Promise<{ prNumber: number; prUrl: string; branchName: string }> {
+    const token = await this.getInstallationToken(params.installationId);
+    const base = `/repos/${params.owner}/${params.repo}`;
+
+    const refRes = await this.request<{ object?: { sha?: string } }>({
+      method: 'GET',
+      path: `${base}/git/ref/heads/${encodeURIComponent(params.baseBranch)}`,
+      bearer: token,
+    });
+    const baseSha = refRes.data?.object?.sha;
+    if (!baseSha) {
+      throw new GithubApiError(`Unable to resolve base branch ${params.baseBranch}.`, 502);
+    }
+
+    await this.request({
+      method: 'POST',
+      path: `${base}/git/refs`,
+      bearer: token,
+      body: {
+        ref: `refs/heads/${params.branchName}`,
+        sha: baseSha,
+      },
+    });
+
+    const encodedPath = params.filePath.split('/').map(encodeURIComponent).join('/');
+    const existing = await this.request<{ sha?: string }>({
+      method: 'GET',
+      path: `${base}/contents/${encodedPath}?ref=${encodeURIComponent(params.branchName)}`,
+      bearer: token,
+      allow404: true,
+    });
+
+    const putBody: Record<string, unknown> = {
+      message: params.commitMessage,
+      content: Buffer.from(params.updatedContent, 'utf8').toString('base64'),
+      branch: params.branchName,
+    };
+    if (existing.data?.sha) putBody.sha = existing.data.sha;
+
+    await this.request({
+      method: 'PUT',
+      path: `${base}/contents/${encodedPath}`,
+      bearer: token,
+      body: putBody,
+    });
+
+    const prRes = await this.request<{ number: number; html_url: string }>({
+      method: 'POST',
+      path: `${base}/pulls`,
+      bearer: token,
+      body: {
+        title: params.prTitle,
+        body: params.prBody,
+        head: params.branchName,
+        base: params.baseBranch,
+      },
+    });
+
+    if (!prRes.data?.number || !prRes.data?.html_url) {
+      throw new GithubApiError('Create PR returned incomplete payload.', 502);
+    }
+
+    return {
+      prNumber: prRes.data.number,
+      prUrl: prRes.data.html_url,
+      branchName: params.branchName,
+    };
   }
 
   private checkRunBody(input: CheckRunInput, includeHeadSha: boolean): Record<string, unknown> {

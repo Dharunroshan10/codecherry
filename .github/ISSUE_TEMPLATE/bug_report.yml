@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a scanner bug, false positive, false negative, or runtime issue.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug or unexpected finding.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal synthetic reproduction snippet
+      description: Do NOT paste real API keys, secrets, or private customer source code.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Node 22 / Windows / Vercel / CLI"

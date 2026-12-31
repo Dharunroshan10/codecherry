@@ -2,12 +2,19 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
 import { scrubSecrets } from '../security/logScrubber.ts';
+import {
+  isPathAllowedByRoe,
+  loadRoePolicyFromFiles,
+  summarizeRoePolicy,
+} from '../security/roePolicy.ts';
 import { assertSafeExternalUrl } from '../security/ssrfGuard.ts';
+import { issueTrustCertificate } from '../security/trustCertificate.ts';
 import { computeEntrypointReachability, scanForAiSlop } from '../stage1/aiSlopAndReachability.ts';
 import { scanDependencies } from '../stage1/dependencyScanner.ts';
 import { scanFileForSast } from '../stage1/sastScanner.ts';
 import { scanFileForSecrets } from '../stage1/secretScanner.ts';
 import { parseFileAst } from '../stage2/astParser.ts';
+import { buildAttackChains } from '../stage2/attackChainBuilder.ts';
 import {
   buildWholeCodebaseGraph,
   classifySemanticStack,
@@ -19,6 +26,8 @@ import { runStage3WebProber } from '../stage3/webProber.ts';
 import { analyzeCodebaseWithAi } from '../stage4/codebaseAnalyzer.ts';
 import { detectLlmConfig } from '../stage4/llmRouter.ts';
 import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
+import { runDeterministicNegativeControlVerifier } from '../stage4/specialistPipeline.ts';
+import { attachVerifiedVaccinePatches } from '../vaccine/vaccineEngine.ts';
 import { defaultWalletStore } from '../billing/walletStore.ts';
 import {
   isMasterGeminiConfigured,
@@ -264,6 +273,15 @@ export async function runLiveAnalysisStream(params: {
     notes.push(`Loaded ${files.length} uploaded source file(s) for full static, AST, and AI review.`);
   }
 
+  // Load Rules of Engagement policy (`codecherry.roe.json` / `.codecherry.yml`) & enforce excludedPaths
+  const roePolicy = loadRoePolicyFromFiles(files);
+  let roeBlockedActionsCount = 0;
+  if (roePolicy.excludedPaths.length > 0 && files.length > 0) {
+    const allowed = files.filter((f) => isPathAllowedByRoe(f.path, roePolicy));
+    roeBlockedActionsCount += files.length - allowed.length;
+    files = allowed;
+  }
+
   const linesScanned = files.reduce((sum, f) => sum + f.lines, 0);
 
   // Stage 1 — Deterministic Secret, SAST, Dependency CVE & AI Slop Checks
@@ -341,6 +359,7 @@ export async function runLiveAnalysisStream(params: {
       targetUrl,
       ownershipToken: params.input.ownershipToken,
       ssrfOptions: { allowLoopbackForTest: params.input.allowLoopbackForTest },
+      roePolicy,
     });
     stage3Findings = correlateRuntimeToStatic(dast.findings, allSymbols);
     notes.push(...dast.notes);
@@ -376,11 +395,22 @@ export async function runLiveAnalysisStream(params: {
     };
   });
 
+  const verifiedStage1 = runDeterministicNegativeControlVerifier({
+    files,
+    symbols: allSymbols,
+    findings: combinedDeterministic,
+  });
+  if (verifiedStage1.refutedFindings.length > 0) {
+    notes.push(
+      `Negative-Control Verifier refuted ${verifiedStage1.refutedFindings.length} mitigated false-positive hit(s).`,
+    );
+  }
+
   const graphResult = buildWholeCodebaseGraph({
     files,
     symbols: allSymbols,
     edges: allEdges,
-    findings: combinedDeterministic,
+    findings: verifiedStage1.verifiedFindings,
   });
 
   // Stage 4 — Layer 2 Metered AI Review (Zero AI spend on Free tier; atomic hold-and-settle when paid)
@@ -487,8 +517,8 @@ export async function runLiveAnalysisStream(params: {
     });
   }
 
-  // Enrich all findings with blast radius + risk score + semantic stack
-  const allCandidates = [...combinedDeterministic, ...aiResult.aiFindings].map((f) => {
+  // Enrich all findings with blast radius + risk score + semantic stack + negative-control verification
+  const allCandidates = [...verifiedStage1.verifiedFindings, ...aiResult.aiFindings].map((f) => {
     const blast = graphResult.blastByFile.get(f.file);
     return {
       ...f,
@@ -499,13 +529,45 @@ export async function runLiveAnalysisStream(params: {
     };
   });
 
+  // Closed-Loop Vaccine: generate & live re-scan surgical patches
+  const vaccined = attachVerifiedVaccinePatches({
+    files,
+    symbols: allSymbols,
+    findings: allCandidates,
+  });
+  if (vaccined.verifiedCount > 0) {
+    notes.push(
+      `CodeCherry Vaccine verified ${vaccined.verifiedCount} surgical patch diff(s) via in-memory re-scan.`,
+    );
+  }
+
   const synthesized = runPass3Synthesis({
-    candidates: allCandidates,
+    candidates: vaccined.findings,
     falsePositiveKeys: new Set(),
     confidenceOverrides: new Map(),
   });
 
+  // Multi-Hop Attack-Chain Builder (Kill-Chain Graph)
+  const attackChainResult = buildAttackChains({
+    files,
+    symbols: allSymbols,
+    edges: allEdges,
+    blastByFile: graphResult.blastByFile,
+    findings: synthesized.findings,
+  });
+
   const completedAt = new Date().toISOString();
+  const trustCertificate = issueTrustCertificate({
+    auditId,
+    targetLabel: sourceLabel,
+    commitSha,
+    score: synthesized.score,
+    counts: synthesized.counts,
+    attackChainCount: attackChainResult.chains.length,
+    verifiedFixesCount: vaccined.verifiedCount,
+    issuedAt: completedAt,
+  });
+
   const report: AuditReport = {
     id: auditId,
     userId: params.userId,
@@ -529,6 +591,10 @@ export async function runLiveAnalysisStream(params: {
     mergeRiskScore: graphResult.summary.mergeRiskScore,
     blastRadiusSummary: graphResult.summary,
     architectureMermaid: graphResult.mermaidFlowchart,
+    attackChains: attackChainResult.chains,
+    attackChainMermaid: attackChainResult.mermaid,
+    roePolicy: summarizeRoePolicy(roePolicy, roeBlockedActionsCount),
+    trustCertificate,
     architectureOverview: aiResult.overview,
     repoRulesLoaded: [],
     suppressedCount: 0,

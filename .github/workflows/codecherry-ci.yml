@@ -1,0 +1,29 @@
+name: CodeCherry Security Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  codecherry-audit:
+    name: CodeCherry v2 Security Gate ($0 Layer 1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Run CodeCherry security scan (fail on Critical)
+        run: npx tsx bin/codecherry.ts scan . --sarif --fail-on critical > codecherry.sarif
+
+      - name: Upload SARIF to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: codecherry.sarif

@@ -62,6 +62,8 @@ import { securityHeadersMiddleware } from './security/headers.ts';
 import { safeLog, scrubSecrets } from './security/logScrubber.ts';
 import { createRateLimiter } from './security/rateLimiter.ts';
 import { assertSafeExternalUrl } from './security/ssrfGuard.ts';
+import { renderTrustBadgeSvg } from './security/trustCertificate.ts';
+import { verifyVaccinePatch } from './vaccine/vaccineEngine.ts';
 import { sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
 import { LlmGateway } from './stage4/llmGateway.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
@@ -1292,6 +1294,51 @@ export function createApp(options?: {
   // Operator DLQ inspection endpoint (authenticated)
   app.get('/api/dlq', requireAuthMiddleware, (_req: Request, res: Response) => {
     res.json({ entries: ledger.listDlq(50) });
+  });
+
+  // ---- Signed Trust Certificate SVG Badge (IDOR Protected) ----
+  app.get('/api/certificates/:auditId/badge.svg', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const report = requireAuditOwner(db, String(req.params.auditId), userId);
+    if (!report.trustCertificate) {
+      res.status(404).json({ error: 'Trust certificate not available for this audit.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(renderTrustBadgeSvg(report.trustCertificate));
+  });
+
+  // ---- Closed-Loop Vaccine Re-Verification Endpoint (IDOR Protected) ----
+  app.post('/api/audits/:id/vaccine/verify', requireAuthMiddleware, (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const report = requireAuditOwner(db, String(req.params.id), userId);
+    const findingId = typeof req.body?.findingId === 'string' ? req.body.findingId.trim() : '';
+    const originalContent = typeof req.body?.originalContent === 'string' ? req.body.originalContent : '';
+    const patchedContent = typeof req.body?.patchedContent === 'string' ? req.body.patchedContent : '';
+
+    const finding = report.findings.find((f) => f.id === findingId);
+    if (!finding) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+    if (!originalContent || !patchedContent) {
+      res.status(400).json({ error: 'originalContent and patchedContent are required.' });
+      return;
+    }
+    const result = verifyVaccinePatch({
+      finding,
+      originalFile: {
+        path: finding.file,
+        content: originalContent,
+        sha256: '',
+        bytes: Buffer.byteLength(originalContent, 'utf8'),
+        lines: originalContent.split(/\r?\n/).length,
+        language: 'text',
+      },
+      patchedContent,
+    });
+    res.json(result);
   });
 
   // ---- Feature 4: "Dismiss & Learn" Team Memory Endpoints (IDOR Protected) ----

@@ -159,9 +159,13 @@ const SAST_RULES: SastRule[] = [
     fixEstimateUsd: 90,
     fileFilter: /(webhook|stripe|lemon|paddle|billing|payment)/i,
     pattern: /(?:req\.json\(\)|req\.body|JSON\.parse|express\.json|checkout\.session\.completed|invoice\.paid)/i,
-    guard: (content) =>
-      /(webhook|stripe|lemon|paddle)/i.test(content) &&
-      !/(constructEvent|verifySignature|stripe-signature|x-hub-signature|hmac|timingSafeEqual|verifyWebhook)/i.test(content),
+    guard: (content, _line, filePath) =>
+      /(webhook|payment\.captured|checkout\.session\.completed|subscription\.charged|invoice\.paid)/i.test(
+        `${filePath}\n${content}`,
+      ) &&
+      !/(constructEvent|verifySignature|stripe-signature|x-razorpay-signature|x-hub-signature|hmac|timingSafeEqual|verifyWebhook)/i.test(
+        content,
+      ),
     summary: 'Your webhook endpoint processes payment events without verifying the provider’s signature header. Any attacker can POST a forged "paid" event to unlock paid access for free.',
   },
   {
@@ -255,6 +259,121 @@ const SAST_RULES: SastRule[] = [
     pattern: /console\.(?:log|debug|info)\s*\([^)]*(?:password|secret|api[_-]?key|access[_-]?token|authorization|service_role)/i,
     guard: (_c, line) => !/scrubSecrets|redact/i.test(line),
     summary: 'Logging sensitive values risks leaking credentials into cloud log aggregators, error trackers, or support exports.',
+  },
+  {
+    id: 'jwt-none-or-decode-only',
+    severity: 'CRITICAL',
+    confidence: 0.93,
+    category: 'Auth',
+    title: 'JWT decoded without cryptographic signature verification (or alg:none allowed)',
+    fixEstimateUsd: 115,
+    pattern: /(?:jwt\.decode\s*\(|algorithms\s*:\s*\[[^\]]*['"`]none['"`])/i,
+    guard: (content, line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      if (/algorithms\s*:\s*\[[^\]]*['"`]none['"`]/i.test(line)) return true;
+      return !/jwt\.verify\s*\(|jwtVerify\s*\(|verifyJwt\s*\(/i.test(content);
+    },
+    summary: 'Decoding a JWT payload without verifying its signature (or permitting alg: "none") lets any attacker forge an admin or arbitrary user token.',
+  },
+  {
+    id: 'idor-unscoped-lookup',
+    severity: 'HIGH',
+    confidence: 0.84,
+    category: 'Auth',
+    title: 'Record lookup by caller-supplied ID lacks visible ownership check',
+    fixEstimateUsd: 95,
+    fileFilter: /(api|routes?|handlers?|controllers?|server|functions?)/i,
+    pattern: /(?:\.eq\s*\(\s*['"`]id['"`]\s*,\s*(?:req\.(?:params|body|query)|id\b)|findById(?:AndUpdate|AndDelete)?\s*\(\s*req\.(?:params|body|query)|findUnique\s*\(\s*\{\s*where\s*:\s*\{\s*id\s*:)/i,
+    guard: (content, line, filePath, tainted) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      if (!lineHasTaint(line, tainted) && !/req\.(?:params|body|query)/i.test(content)) return false;
+      return !/(?:user_id|userId|owner_id|ownerId|tenant_id|tenantId|auth\.uid|requireAuditOwner|checkOwnership|assertOwner|organizationId)/i.test(
+        content,
+      );
+    },
+    summary: 'This endpoint loads or modifies a record using a caller-supplied ID without scoping the query to the authenticated user (IDOR). User A could read or overwrite User B’s data.',
+  },
+  {
+    id: 'client-trusted-price',
+    severity: 'CRITICAL',
+    confidence: 0.9,
+    category: 'Payments',
+    title: 'Checkout or credit grant trusts price or amount sent from the client',
+    fixEstimateUsd: 130,
+    fileFilter: /(checkout|billing|payment|stripe|razorpay|order|credit|subscri)/i,
+    pattern: /(?:amount|unit_amount|totalPrice|pricePaise|amountPaise|credits)\s*[:=]\s*(?:req\.body|body)\.(?:amount|price|total|totalPrice|unitAmount|credits|pricePaise)/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(?:BILLING_PLANS|PLAN_CATALOG|getBillingPlan|PRICE_MAP|catalog\.get|products\.retrieve)/i.test(
+        content,
+      );
+    },
+    summary: 'Your payment flow accepts a price, amount, or credit quantity directly from the browser request body. An attacker can modify the request to buy paid plans for ₹1 or grant unlimited credits.',
+  },
+  {
+    id: 'mass-assignment-spread',
+    severity: 'HIGH',
+    confidence: 0.86,
+    category: 'Injection',
+    title: 'Unvalidated request body passed directly into database write (Mass Assignment)',
+    fixEstimateUsd: 85,
+    pattern: /(?:\.(?:insert|update|upsert|create)\s*\(\s*(?:req\.body|\{\s*\.\.\.req\.body)|data\s*:\s*req\.body)/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(?:\.safeParse\s*\(|\.parse\s*\(|zod|joi\.|yup\.|pickAllowedFields|ALLOWED_FIELDS)/i.test(
+        content,
+      );
+    },
+    summary: 'Spreading raw req.body directly into a database insert/update lets attackers inject privileged fields like role: "admin", isPaid: true, or credits: 99999.',
+  },
+  {
+    id: 'open-redirect',
+    severity: 'MEDIUM',
+    confidence: 0.84,
+    category: 'Injection',
+    title: 'Redirect destination taken directly from unvalidated user input',
+    fixEstimateUsd: 60,
+    pattern: /(?:res\.redirect|NextResponse\.redirect|Response\.redirect)\s*\([^)]*(?:req\.query|req\.body|searchParams\.get)/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(?:startsWith\s*\(\s*['"]\/['"]\)|ALLOWED_REDIRECT|ALLOWED_ORIGINS|safeRedirect|isSafeRelativePath)/i.test(
+        content,
+      );
+    },
+    summary: 'Redirects built from unvalidated query or body parameters enable phishing attacks that bounce users from your trusted domain to a malicious site.',
+  },
+  {
+    id: 'prototype-pollution',
+    severity: 'HIGH',
+    confidence: 0.86,
+    category: 'Injection',
+    title: 'Dynamic object property assignment risks Prototype Pollution',
+    fixEstimateUsd: 90,
+    pattern: /(?:target|dest|out|merged|result)\s*\[\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\]\s*=\s*(?:source|src|input|req\.body|patch|data)\s*\[/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(?:__proto__|constructor|prototype|Object\.create\s*\(\s*null\s*\)|new\s+Map)/i.test(
+        content,
+      );
+    },
+    summary: 'Copying arbitrary keys from untrusted input into a plain object without filtering __proto__, constructor, and prototype can corrupt application-wide behavior or bypass checks.',
+  },
+  {
+    id: 'missing-webhook-idempotency',
+    severity: 'HIGH',
+    confidence: 0.82,
+    category: 'Payments',
+    title: 'Webhook handler grants value without visible event/payment idempotency check',
+    fixEstimateUsd: 95,
+    fileFilter: /(webhook|stripe|razorpay|billing)/i,
+    pattern: /(?:payment\.captured|checkout\.session\.completed|invoice\.paid|subscription\.charged)/i,
+    guard: (content, _line, filePath) => {
+      if (/(?:test|spec)\./i.test(filePath)) return false;
+      return !/(?:ON\s+CONFLICT|idempoten|razorpay_event_id|external_payment_id|processedEvents|event\.id|already\s+processed|duplicate)/i.test(
+        content,
+      );
+    },
+    summary: 'Payment providers retry webhooks automatically on network timeouts. Without tracking processed event/payment IDs uniquely, a retried event can double-credit users.',
   },
   {
     id: 'insecure-http-external',

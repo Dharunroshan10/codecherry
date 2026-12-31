@@ -1,0 +1,484 @@
+{
+  "benchmark": "CodeCherry-Bench v2 (Layer 1 + Negative-Control Verifier + Attack Chains + Vaccine)",
+  "executedAt": "2026-12-31T15:52:05.896Z",
+  "aiTokensSpent": 0,
+  "totalCases": 32,
+  "vulnerableCases": 22,
+  "safeNegativeControlCases": 10,
+  "tp": 22,
+  "fn": 0,
+  "fp": 0,
+  "tn": 10,
+  "recallPercent": 100,
+  "precisionPercent": 100,
+  "f1Percent": 100,
+  "vaccineVerified": "12/12",
+  "vaccinePassRatePercent": 100,
+  "attackChainsVerified": "2/2",
+  "attackChainPassRatePercent": 100,
+  "totalElapsedMs": 106,
+  "cases": [
+    {
+      "id": "BENCH-V01",
+      "title": "Supabase permissive RLS USING (true)",
+      "category": "Database RLS",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "permissive-rls"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 31
+    },
+    {
+      "id": "BENCH-V02",
+      "title": "SQL injection via template interpolation",
+      "category": "SQL Injection",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "sql-injection"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 8
+    },
+    {
+      "id": "BENCH-V03",
+      "title": "NoSQL operator injection from req.body",
+      "category": "NoSQL Injection",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "nosql-injection"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 3
+    },
+    {
+      "id": "BENCH-V04",
+      "title": "OS command injection with exec interpolation",
+      "category": "Command Injection",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "command-injection"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 4
+    },
+    {
+      "id": "BENCH-V05",
+      "title": "SSRF via unvalidated user-controlled fetch URL",
+      "category": "SSRF",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "ssrf-unvalidated-fetch"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 2
+    },
+    {
+      "id": "BENCH-V06",
+      "title": "Stored DOM XSS via dangerouslySetInnerHTML",
+      "category": "XSS",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "xss-dom-sink"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 11
+    },
+    {
+      "id": "BENCH-V07",
+      "title": "Stripe webhook missing signature verification",
+      "category": "Payments",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 3,
+      "rulesTriggered": [
+        "unverified-webhook",
+        "missing-webhook-idempotency"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 2,
+      "elapsedMs": 11
+    },
+    {
+      "id": "BENCH-V08",
+      "title": "Razorpay webhook missing HMAC verification & idempotency",
+      "category": "Payments",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 2,
+      "rulesTriggered": [
+        "unverified-webhook",
+        "missing-webhook-idempotency"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 5
+    },
+    {
+      "id": "BENCH-V09",
+      "title": "Client-trusted checkout price amount",
+      "category": "Payments",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "client-trusted-price"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 3
+    },
+    {
+      "id": "BENCH-V10",
+      "title": "IDOR unscoped record lookup by req.params.id",
+      "category": "Auth / IDOR",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "idor-unscoped-lookup"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 2
+    },
+    {
+      "id": "BENCH-V11",
+      "title": "JWT decoded without signature verification",
+      "category": "Auth / JWT",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "jwt-none-or-decode-only"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 3
+    },
+    {
+      "id": "BENCH-V12",
+      "title": "JWT explicitly allows alg: none",
+      "category": "Auth / JWT",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "jwt-none-or-decode-only"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 2
+    },
+    {
+      "id": "BENCH-V13",
+      "title": "Open redirect from req.query parameter",
+      "category": "Open Redirect",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "open-redirect"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V14",
+      "title": "Mass assignment via raw req.body spread into DB update",
+      "category": "Mass Assignment",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "mass-assignment-spread"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 2
+    },
+    {
+      "id": "BENCH-V15",
+      "title": "Hardcoded OpenAI secret key in frontend component",
+      "category": "Secrets",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "secret-ai-provider-key"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V16",
+      "title": "Hardcoded Stripe live secret key in backend route",
+      "category": "Secrets",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "secret-stripe-live-key"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V17",
+      "title": "Hardcoded AWS Access Key ID",
+      "category": "Secrets",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "secret-aws-access-key"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V18",
+      "title": "Wildcard CORS with credentials enabled",
+      "category": "CORS",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "wildcard-cors-credentials"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V19",
+      "title": "Disabled TLS certificate verification",
+      "category": "Transport",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "tls-verification-disabled"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V20",
+      "title": "Prototype pollution in dynamic object merge",
+      "category": "Prototype Pollution",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "prototype-pollution"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V21",
+      "title": "Unauthenticated mutating Express POST endpoint",
+      "category": "Missing Auth",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "missing-auth-mutation"
+      ],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-V22",
+      "title": "Multi-hop Attack Chain: public API route -> service -> SQLi sink",
+      "category": "Attack Chain",
+      "expectedVulnerable": true,
+      "detected": true,
+      "outcome": "TP",
+      "findingsCount": 1,
+      "rulesTriggered": [
+        "sql-injection"
+      ],
+      "attackChainsCount": 1,
+      "vaccineVerifiedCount": 1,
+      "elapsedMs": 2
+    },
+    {
+      "id": "BENCH-S01",
+      "title": "Parameterized SQL query ($1)",
+      "category": "Negative Control: SQL",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 0
+    },
+    {
+      "id": "BENCH-S02",
+      "title": "Strict Supabase RLS policy scoped to auth.uid()",
+      "category": "Negative Control: RLS",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-S03",
+      "title": "DOMPurify-sanitized HTML rendering",
+      "category": "Negative Control: XSS",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 0
+    },
+    {
+      "id": "BENCH-S04",
+      "title": "SSRF-guarded outbound fetch with assertSafeExternalUrl",
+      "category": "Negative Control: SSRF",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 0
+    },
+    {
+      "id": "BENCH-S05",
+      "title": "HMAC-verified idempotent webhook handler",
+      "category": "Negative Control: Payments",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-S06",
+      "title": "Server-side catalog price resolution",
+      "category": "Negative Control: Pricing",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-S07",
+      "title": "IDOR-protected lookup with requireAuditOwner",
+      "category": "Negative Control: IDOR",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-S08",
+      "title": "JWT verified with explicit HS256 algorithm",
+      "category": "Negative Control: JWT",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 4
+    },
+    {
+      "id": "BENCH-S09",
+      "title": "Allowlisted relative redirect check",
+      "category": "Negative Control: Redirect",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 1
+    },
+    {
+      "id": "BENCH-S10",
+      "title": "Zod-validated DB insert preventing mass assignment",
+      "category": "Negative Control: Mass Assignment",
+      "expectedVulnerable": false,
+      "detected": false,
+      "outcome": "TN",
+      "findingsCount": 0,
+      "rulesTriggered": [],
+      "attackChainsCount": 0,
+      "vaccineVerifiedCount": 0,
+      "elapsedMs": 0
+    }
+  ]
+}
