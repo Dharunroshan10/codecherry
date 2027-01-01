@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import JSZip from 'jszip';
 import { FolderUp } from 'lucide-react';
+import { useTheme } from './lib/theme';
 import {
   askLiveChat,
   checkEngineHealth,
@@ -150,6 +151,7 @@ function extractOAuthCallbackError(): string | null {
 }
 
 export function App() {
+  const { theme, toggleTheme } = useTheme();
   const { data: betterAuthSession, isPending: authLoading } = authClient.useSession();
   const authUser = betterAuthSession?.user ?? null;
   const [loginDismissed, setLoginDismissed] = useState(false);
@@ -1183,11 +1185,36 @@ export function App() {
 
   const userProfile = authUser ? getDisplayUser(authUser) : null;
 
+  if (routeView === 'pricing' && !authUser && !loginDismissed) {
+    return (
+      <div className="app-shell">
+        <BillingView
+          wallet={wallet}
+          isAuthenticated={false}
+          userEmail={null}
+          userName={null}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          showHeaderBrand
+          onWalletUpdated={setWallet}
+          onRequireAuth={() => {
+            setLoginDismissed(false);
+            navigateRoute('workspace', null);
+          }}
+          highlightNotice={billingNotice}
+          onBack={() => navigateRoute('workspace', null)}
+        />
+      </div>
+    );
+  }
+
   if (showLoginScreen) {
     return (
       <LoginPage
         authInitializing={authLoading}
         initialError={oauthError}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onOpenPricing={() => navigateRoute('pricing', null)}
         onBack={() => {
           void trackUserActivity({ eventType: 'guest_continue', targetLabel: 'Workspace' });
@@ -1241,6 +1268,7 @@ export function App() {
         }}
         onAuditWorkspace={() => void handleAuditWorkspace()}
         onOpenRules={() => setActiveModal('rules')}
+        onOpenPricing={() => navigateRoute('pricing', null)}
         onOpenSettings={() => setActiveModal('settings')}
         onOpenLogin={() => setLoginDismissed(false)}
         onSignOut={() => void handleSignOut()}
@@ -1266,6 +1294,8 @@ export function App() {
           findingCount={activeSession?.scan?.findings.length ?? 0}
           engineOnline={engineOnline}
           wallet={wallet}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           onOpenPricing={() => navigateRoute('pricing', null)}
           onOpenBilling={() => navigateRoute('billing', null)}
           onOpenAdminMargins={() => navigateRoute('admin_margins')}

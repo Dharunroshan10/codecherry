@@ -145,55 +145,22 @@ export function RankedReportView({
         {cert && (
           <section
             aria-label="Security Trust Certificate"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 12,
-              padding: '14px 18px',
-              borderRadius: 14,
-              background: 'var(--bg-surface)',
-              border:
-                cert.status === 'PASS'
-                  ? '1px solid var(--accent-green-border)'
-                  : '1px solid var(--border-default)',
-              marginBottom: 18,
-            }}
+            className={`cert-strip ${cert.status === 'PASS' ? 'cert-strip--pass' : ''}`}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div className="cert-strip__left">
               <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minWidth: 42,
-                  height: 36,
-                  padding: '0 10px',
-                  borderRadius: 10,
-                  fontWeight: 700,
-                  fontSize: 16,
-                  color: cert.status === 'PASS' ? 'var(--accent-green)' : 'var(--sev-high-text)',
-                  background:
-                    cert.status === 'PASS'
-                      ? 'var(--accent-green-soft)'
-                      : 'var(--sev-high-bg)',
-                  border:
-                    cert.status === 'PASS'
-                      ? '1px solid var(--accent-green-border)'
-                      : '1px solid var(--sev-high-border)',
-                }}
+                className={`cert-strip__grade ${cert.status === 'PASS' ? 'cert-strip__grade--pass' : ''}`}
               >
                 {cert.grade}
               </span>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 600 }}>
+                <div className="cert-strip__title">
                   <ShieldCheck size={14} style={{ color: 'var(--accent-green)' }} aria-hidden="true" />
                   <span>
                     Trust Certificate · {cert.status === 'PASS' ? 'PASS' : 'ACTION REQUIRED'}
                   </span>
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+                <div className="cert-strip__meta">
                   ID {cert.certificateId} · HMAC {cert.signatureHmac.slice(0, 12)}… · {cert.verifiedFixesCount} vaccine-verified fix{cert.verifiedFixesCount === 1 ? '' : 'es'}
                   {scan.roePolicy ? ` · RoE: ${scan.roePolicy.mode}` : ''}
                 </div>
@@ -223,27 +190,9 @@ export function RankedReportView({
 
         {/* Multi-Hop Attack Chains Section */}
         {attackChains.length > 0 && (
-          <section
-            aria-label="Multi-Hop Attack Chains"
-            style={{
-              padding: '16px 18px',
-              borderRadius: 14,
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--sev-critical-border)',
-              marginBottom: 18,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                marginBottom: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+          <section aria-label="Multi-Hop Attack Chains" className="chains-panel">
+            <div className="chains-panel__head">
+              <div className="chains-panel__title">
                 <Swords size={15} style={{ color: 'var(--sev-critical-text)' }} aria-hidden="true" />
                 <span>Multi-Hop Attack Chains ({attackChains.length})</span>
               </div>
@@ -260,50 +209,33 @@ export function RankedReportView({
               )}
             </div>
 
-            <div style={{ display: 'grid', gap: 10 }}>
+            <div className="chains-list">
               {attackChains.slice(0, 4).map((chain) => (
-                <div
-                  key={chain.id}
-                  style={{
-                    padding: '11px 14px',
-                    borderRadius: 10,
-                    background: 'rgba(255, 255, 255, 0.025)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>{chain.title}</span>
+                <div key={chain.id} className="chain-card">
+                  <div className="chain-card__head">
+                    <span className="chain-card__title">{chain.title}</span>
                     <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        color: chain.severity === 'CRITICAL' ? 'var(--sev-critical-text)' : 'var(--sev-high-text)',
-                        background: chain.severity === 'CRITICAL' ? 'var(--sev-critical-bg)' : 'var(--sev-high-bg)',
-                      }}
+                      className={`sev-pill ${
+                        chain.severity === 'CRITICAL' ? 'sev-pill--critical' : 'sev-pill--high'
+                      }`}
                     >
                       Exploitability {chain.exploitabilityScore}/100
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                  <div className="chain-card__hops">
                     {chain.hops.map((hop, idx) => (
-                      <span key={`${chain.id}-hop-${hop.step}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        key={`${chain.id}-hop-${hop.step}`}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      >
                         <span
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: 6,
-                            background:
-                              hop.role === 'impact'
-                                ? 'var(--sev-critical-bg)'
-                                : hop.role === 'entry'
-                                  ? 'rgba(96, 165, 250, 0.14)'
-                                  : 'rgba(255, 255, 255, 0.06)',
-                            color:
-                              hop.role === 'impact'
-                                ? 'var(--sev-critical-text)'
-                                : 'var(--text-primary)',
-                          }}
+                          className={`chain-hop ${
+                            hop.role === 'impact'
+                              ? 'chain-hop--impact'
+                              : hop.role === 'entry'
+                                ? 'chain-hop--entry'
+                                : ''
+                          }`}
                         >
                           {hop.label}
                         </span>

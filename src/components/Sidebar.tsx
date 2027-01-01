@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  CreditCard,
   FileSearch,
   LogIn,
   LogOut,
@@ -31,6 +32,7 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   onAuditWorkspace: () => void;
   onOpenRules: () => void;
+  onOpenPricing?: () => void;
   onOpenSettings: () => void;
   onOpenLogin?: () => void;
   onSignOut?: () => void;
@@ -54,6 +56,7 @@ export function Sidebar({
   onDeleteSession,
   onAuditWorkspace,
   onOpenRules,
+  onOpenPricing,
   onOpenSettings,
   onOpenLogin,
   onSignOut,
@@ -76,10 +79,11 @@ export function Sidebar({
             type="button"
             className="sidebar__brand"
             onClick={onNewScan}
-            aria-label="CodeCherry new scan"
+            aria-label="CodeCherry new audit"
           >
             <BrandMark className="sidebar__brand-mark" />
             <span className="sidebar__brand-name">CodeCherry</span>
+            <span className="sidebar__brand-dot" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -87,7 +91,7 @@ export function Sidebar({
             onClick={onCollapse}
             aria-label="Collapse sidebar"
           >
-            <PanelLeftClose size={17} strokeWidth={1.6} aria-hidden="true" />
+            <PanelLeftClose size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
         </div>
 
@@ -97,19 +101,19 @@ export function Sidebar({
             className="sidebar__new-btn"
             onClick={onNewScan}
           >
-            <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span>New scan</span>
+            <Plus size={15} strokeWidth={2} aria-hidden="true" />
+            <span>New audit</span>
           </button>
         </div>
 
-        <nav className="sidebar__nav" aria-label="Tools">
+        <nav className="sidebar__nav" aria-label="Workspace tools">
           <button
             type="button"
             className="sidebar__nav-item"
             onClick={onAuditWorkspace}
           >
             <FileSearch size={15} strokeWidth={1.6} aria-hidden="true" />
-            <span>Audit live workspace</span>
+            <span>Audit workspace</span>
           </button>
           <button
             type="button"
@@ -119,13 +123,23 @@ export function Sidebar({
             <BookOpen size={15} strokeWidth={1.6} aria-hidden="true" />
             <span>Security rules</span>
           </button>
+          {onOpenPricing && (
+            <button
+              type="button"
+              className="sidebar__nav-item"
+              onClick={onOpenPricing}
+            >
+              <CreditCard size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>{isSubscribed ? 'Pro plan & wallet' : 'Pricing & plans'}</span>
+            </button>
+          )}
         </nav>
 
         <div className="sidebar__section">
-          <p className="sidebar__section-label">Recent scans</p>
+          <p className="sidebar__section-label">Recent audits</p>
           {sessions.length === 0 ? (
             <p className="sidebar__empty">
-              No scans yet. Upload a folder, attach files, or connect a repo.
+              No audits yet. Upload a folder, connect a GitHub repo, or probe a live URL.
             </p>
           ) : (
             <ul className="sidebar__sessions">
@@ -157,7 +171,7 @@ export function Sidebar({
                         e.stopPropagation();
                         onDeleteSession(session.id);
                       }}
-                      aria-label={`Delete scan ${session.title}`}
+                      aria-label={`Delete audit ${session.title}`}
                     >
                       <Trash2 size={13} strokeWidth={1.6} aria-hidden="true" />
                     </button>
@@ -185,27 +199,9 @@ export function Sidebar({
                   </span>
                 )}
                 <div className="sidebar__account-meta">
-                  <span
-                    className="sidebar__account-name"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                  >
+                  <span className="sidebar__account-name">
                     <span>{userAccount.name}</span>
-                    {isSubscribed && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          letterSpacing: '0.04em',
-                          padding: '1px 6px',
-                          borderRadius: 999,
-                          color: 'var(--accent-green)',
-                          background: 'var(--accent-green-soft)',
-                          border: '1px solid var(--accent-green-border)',
-                        }}
-                      >
-                        PRO
-                      </span>
-                    )}
+                    {isSubscribed && <span className="pro-tag">PRO</span>}
                   </span>
                   {userAccount.email && (
                     <span className="sidebar__account-email">{userAccount.email}</span>
@@ -232,7 +228,7 @@ export function Sidebar({
                 onClick={onOpenLogin}
               >
                 <LogIn size={15} strokeWidth={1.6} aria-hidden="true" />
-                <span>Sign in with Google</span>
+                <span>Sign in</span>
               </button>
             )
           )}

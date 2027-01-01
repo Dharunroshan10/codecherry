@@ -3,9 +3,10 @@ import {
   ArrowLeft,
   Check,
   Crown,
+  Moon,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
+  Sun,
 } from 'lucide-react';
 import {
   BILLING_PLANS,
@@ -18,6 +19,7 @@ import {
   fetchWalletSummary,
   type WalletApiSummary,
 } from '../lib/apiClient';
+import type { ThemeMode } from '../lib/theme';
 import { BrandMark } from './BrandMark';
 
 declare global {
@@ -33,6 +35,9 @@ interface BillingViewProps {
   isAuthenticated?: boolean;
   userEmail?: string | null;
   userName?: string | null;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
+  showHeaderBrand?: boolean;
   onWalletUpdated: (next: WalletApiSummary) => void;
   onRequireAuth?: () => void;
   onBack: () => void;
@@ -66,6 +71,9 @@ export function BillingView({
   isAuthenticated = false,
   userEmail,
   userName,
+  theme = 'dark',
+  onToggleTheme,
+  showHeaderBrand = false,
   onWalletUpdated,
   onRequireAuth,
   onBack,
@@ -155,7 +163,7 @@ export function BillingView({
           email: userEmail || undefined,
           name: userName || undefined,
         },
-        theme: { color: '#10b981' },
+        theme: { color: '#09090b' },
         handler: () => {
           void pollWalletForCreditLanding(prevScans, prevChats);
         },
@@ -174,163 +182,85 @@ export function BillingView({
   const twoPlans: PlanKey[] = ['free', 'pro_monthly'];
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '32px 24px 72px', minHeight: '100%' }}>
-      <div style={{ maxWidth: 940, margin: '0 auto' }}>
-        {/* Header Bar */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            marginBottom: 32,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <button
-              type="button"
-              onClick={onBack}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 13px',
-                borderRadius: 10,
-                border: '1px solid var(--border-default)',
-                background: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-                fontSize: 13.5,
-              }}
-            >
-              <ArrowLeft size={15} />
+    <div className="pricing-page">
+      <div className="pricing-page__inner">
+        <header className="pricing-header">
+          <div className="pricing-header__left">
+            <button type="button" className="btn-secondary" onClick={onBack}>
+              <ArrowLeft size={14} aria-hidden="true" />
               <span>{isAuthenticated ? 'Back to Workspace' : 'Back to Sign In'}</span>
             </button>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              <BrandMark />
-              <span style={{ fontWeight: 600, fontSize: 15 }}>CodeCherry</span>
-              {isSubscribed && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '3px 10px',
-                    borderRadius: 999,
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: 'var(--accent-green)',
-                    background: 'var(--accent-green-soft)',
-                    border: '1px solid var(--accent-green-border)',
-                  }}
-                >
-                  <Crown size={12} />
-                  <span>Subscribed · Pro</span>
-                </span>
-              )}
-            </div>
+            {showHeaderBrand && (
+              <div className="pricing-brand">
+                <BrandMark className="sidebar__brand-mark" />
+                <span>CodeCherry</span>
+              </div>
+            )}
+            {isSubscribed && (
+              <span className="pro-tag">
+                <Crown size={11} aria-hidden="true" />
+                <span>Subscribed · Pro</span>
+              </span>
+            )}
           </div>
 
-          {isAuthenticated && (
-            <button
-              type="button"
-              onClick={() => {
-                setPolling(true);
-                void fetchWalletSummary().then((w) => {
-                  if (w) onWalletUpdated(w);
-                  setPolling(false);
-                });
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--border-default)',
-                background: 'var(--bg-surface)',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-                fontSize: 13,
-              }}
-            >
-              <RefreshCw size={14} className={polling ? 'spin' : undefined} />
-              <span>Refresh Wallet</span>
-            </button>
-          )}
-        </div>
-
-        {/* Hero Heading */}
-        <div style={{ textAlign: 'center', maxWidth: 620, margin: '0 auto 36px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '5px 12px',
-              borderRadius: 999,
-              fontSize: 12,
-              fontWeight: 500,
-              color: 'var(--accent-green)',
-              background: 'var(--accent-green-soft)',
-              border: '1px solid var(--accent-green-border)',
-              marginBottom: 14,
-            }}
-          >
-            <Sparkles size={13} />
-            <span>Simple, transparent INR pricing · Powered by Razorpay</span>
+          <div className="pricing-header__right">
+            {isAuthenticated && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setPolling(true);
+                  void fetchWalletSummary().then((w) => {
+                    if (w) onWalletUpdated(w);
+                    setPolling(false);
+                  });
+                }}
+              >
+                <RefreshCw size={14} className={polling ? 'spin' : undefined} aria-hidden="true" />
+                <span>Refresh Wallet</span>
+              </button>
+            )}
+            {onToggleTheme && (
+              <button
+                type="button"
+                className="icon-btn icon-btn--bordered"
+                onClick={onToggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              >
+                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              </button>
+            )}
           </div>
-          <h1 style={{ fontSize: 36, fontWeight: 650, letterSpacing: '-0.03em', marginBottom: 10 }}>
-            Start free. Go Pro when you ship.
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: 15, lineHeight: 1.6 }}>
+        </header>
+
+        <div className="pricing-hero">
+          <span className="pricing-hero__kicker">INR Billing · Razorpay</span>
+          <h1 className="pricing-hero__title">Start free. Go Pro when you ship.</h1>
+          <p className="pricing-hero__sub">
             Layer 1 deterministic security scans are always free. Upgrade to{' '}
-            <strong style={{ color: 'var(--text-white)' }}>CodeCherry Pro (₹1,100/month)</strong> for full Layer 2 multi-pass AI audits, unlimited fix prompts, and grounded security chat.
+            <strong style={{ color: 'var(--text-white)' }}>CodeCherry Pro (₹1,100/month)</strong>{' '}
+            for full Layer 2 multi-pass AI audits, verified vaccine diffs, and grounded security chat.
           </p>
         </div>
 
         {banner && (
           <div
             role="status"
-            style={{
-              marginBottom: 24,
-              padding: '13px 18px',
-              borderRadius: 14,
-              fontSize: 14,
-              border:
-                banner.kind === 'error'
-                  ? '1px solid var(--sev-critical-border)'
-                  : banner.kind === 'success'
-                    ? '1px solid var(--accent-green-border)'
-                    : '1px solid var(--border-default)',
-              background:
-                banner.kind === 'error'
-                  ? 'var(--sev-critical-bg)'
-                  : banner.kind === 'success'
-                    ? 'var(--accent-green-soft)'
-                    : 'var(--bg-surface)',
-              color:
-                banner.kind === 'error'
-                  ? 'var(--sev-critical-text)'
-                  : banner.kind === 'success'
-                    ? 'var(--accent-green)'
-                    : 'var(--text-primary)',
-            }}
+            className={`pricing-banner ${
+              banner.kind === 'error'
+                ? 'pricing-banner--error'
+                : banner.kind === 'success'
+                  ? 'pricing-banner--success'
+                  : ''
+            }`}
           >
             {banner.text}
           </div>
         )}
 
-        {/* Two Big Pricing Cards */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
-            gap: 24,
-            alignItems: 'stretch',
-          }}
-        >
+        <div className="pricing-grid">
           {twoPlans.map((key) => {
             const plan = BILLING_PLANS[key];
             const isFree = key === 'free';
@@ -340,125 +270,41 @@ export function BillingView({
             return (
               <section
                 key={plan.key}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  padding: '34px 32px',
-                  borderRadius: 22,
-                  minHeight: 460,
-                  background: isPro
-                    ? 'linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 20, 25, 0.96) 36%)'
-                    : 'var(--bg-surface)',
-                  border: isPro
-                    ? '1.5px solid var(--accent-green-border)'
-                    : '1px solid var(--border-default)',
-                  boxShadow: isPro
-                    ? '0 24px 64px rgba(0, 0, 0, 0.45), var(--rim-top-strong)'
-                    : '0 16px 40px rgba(0, 0, 0, 0.3), var(--rim-top)',
-                }}
+                className={`pricing-card ${isPro ? 'pricing-card--pro' : ''}`}
               >
                 <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      marginBottom: 12,
-                    }}
-                  >
-                    <span style={{ fontSize: 22, fontWeight: 650, letterSpacing: '-0.015em' }}>
+                  <div className="pricing-card__head">
+                    <span className="pricing-card__name">
                       {isFree ? 'Free' : 'CodeCherry Pro'}
                     </span>
 
                     {isPro && isSubscribed ? (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontSize: 12,
-                          fontWeight: 650,
-                          padding: '5px 12px',
-                          borderRadius: 999,
-                          background: 'var(--accent-green-soft)',
-                          color: 'var(--accent-green)',
-                          border: '1px solid var(--accent-green-border)',
-                        }}
-                      >
-                        <Crown size={13} />
+                      <span className="pro-tag">
+                        <Crown size={11} aria-hidden="true" />
                         <span>Subscribed</span>
                       </span>
                     ) : isPro ? (
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 600,
-                          padding: '5px 12px',
-                          borderRadius: 999,
-                          background: 'var(--accent-green-soft)',
-                          color: 'var(--accent-green)',
-                          border: '1px solid var(--accent-green-border)',
-                        }}
-                      >
-                        Most Popular
-                      </span>
+                      <span className="pro-tag">Recommended</span>
                     ) : isAuthenticated && !isSubscribed ? (
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 500,
-                          padding: '4px 10px',
-                          borderRadius: 999,
-                          background: 'rgba(255, 255, 255, 0.06)',
-                          color: 'var(--text-muted)',
-                          border: '1px solid var(--border-subtle)',
-                        }}
-                      >
-                        Current Plan
-                      </span>
+                      <span className="telemetry-badge">Current Plan</span>
                     ) : null}
                   </div>
 
-                  <p style={{ fontSize: 14.5, color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 24 }}>
-                    {plan.tagline}
-                  </p>
+                  <p className="pricing-card__tagline">{plan.tagline}</p>
 
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 26 }}>
-                    <span style={{ fontSize: 44, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1 }}>
+                  <div className="pricing-card__price-row">
+                    <span className="pricing-card__amount">
                       {formatInrFromPaise(plan.pricePaise)}
                     </span>
-                    <span style={{ fontSize: 15, color: 'var(--text-dim)' }}>
-                      {plan.intervalLabel}
-                    </span>
+                    <span className="pricing-card__interval">{plan.intervalLabel}</span>
                   </div>
 
-                  <div
-                    style={{
-                      height: 1,
-                      background: 'var(--border-subtle)',
-                      marginBottom: 22,
-                    }}
-                  />
+                  <div className="pricing-card__divider" />
 
-                  <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 28px', display: 'grid', gap: 13 }}>
+                  <ul className="pricing-card__features">
                     {plan.features.map((feat) => (
-                      <li
-                        key={feat}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 10,
-                          fontSize: 14.5,
-                          color: 'var(--text-body)',
-                          lineHeight: 1.45,
-                        }}
-                      >
-                        <Check
-                          size={17}
-                          style={{ color: 'var(--accent-green)', flexShrink: 0, marginTop: 2 }}
-                        />
+                      <li key={feat} className="pricing-card__feature">
+                        <Check size={16} strokeWidth={2} aria-hidden="true" />
                         <span>{feat}</span>
                       </li>
                     ))}
@@ -469,56 +315,19 @@ export function BillingView({
                   {isFree ? (
                     <button
                       type="button"
+                      className="pricing-cta pricing-cta--secondary"
                       onClick={onBack}
-                      style={{
-                        width: '100%',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8,
-                        padding: '14px 18px',
-                        borderRadius: 12,
-                        border: '1px solid var(--border-default)',
-                        background: 'transparent',
-                        color: 'var(--text-primary)',
-                        fontWeight: 600,
-                        fontSize: 14.5,
-                        cursor: 'pointer',
-                      }}
                     >
                       <span>{isAuthenticated ? 'Continue on Free' : 'Get Started Free'}</span>
                     </button>
                   ) : isSubscribed ? (
-                    <div
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: '100%',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 8,
-                          padding: '14px 18px',
-                          borderRadius: 12,
-                          border: '1px solid var(--accent-green-border)',
-                          background: 'var(--accent-green-soft)',
-                          color: 'var(--accent-green)',
-                          fontWeight: 650,
-                          fontSize: 14.5,
-                        }}
-                      >
-                        <Crown size={16} />
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                      <div className="pricing-cta pricing-cta--subscribed">
+                        <Crown size={15} aria-hidden="true" />
                         <span>Subscribed · Active Pro Plan</span>
                       </div>
                       {wallet?.currentPeriodEnd && (
-                        <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+                        <span style={{ fontSize: 12, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
                           Renews {new Date(wallet.currentPeriodEnd).toLocaleDateString('en-IN')} · {wallet.scansAvailable} scans &amp; {wallet.chatsAvailable} chats left
                         </span>
                       )}
@@ -527,24 +336,9 @@ export function BillingView({
                     <button
                       type="button"
                       disabled={busyPlan !== null}
+                      className="pricing-cta pricing-cta--primary"
                       onClick={() => void handleSubscribePro()}
-                      style={{
-                        width: '100%',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8,
-                        padding: '14px 18px',
-                        borderRadius: 12,
-                        border: 'none',
-                        background: 'var(--btn-primary-bg)',
-                        color: 'var(--btn-primary-text)',
-                        fontWeight: 650,
-                        fontSize: 15,
-                        cursor: busyPlan !== null ? 'wait' : 'pointer',
-                      }}
                     >
-                      <Sparkles size={16} />
                       <span>
                         {isLoading
                           ? 'Opening Razorpay...'
@@ -560,21 +354,8 @@ export function BillingView({
           })}
         </div>
 
-        <div
-          style={{
-            marginTop: 28,
-            padding: '15px 20px',
-            borderRadius: 14,
-            border: '1px solid var(--border-subtle)',
-            background: 'var(--bg-surface)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            fontSize: 13,
-            color: 'var(--text-muted)',
-          }}
-        >
-          <ShieldCheck size={18} style={{ color: 'var(--accent-green)', flexShrink: 0 }} />
+        <div className="pricing-guarantee">
+          <ShieldCheck size={18} style={{ color: 'var(--accent-green)', flexShrink: 0 }} aria-hidden="true" />
           <span>
             Zero credit loss guarantee: credits are atomically held before AI runs and automatically released if an upstream AI provider error occurs. All Razorpay subscriptions are verified server-side via HMAC-SHA256 webhooks.
           </span>

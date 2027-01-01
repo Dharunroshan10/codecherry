@@ -60,24 +60,10 @@ export function ScorecardSummary({
       {/* Header row */}
       <div className="summary-card__head">
         <div className="summary-card__identity">
-          <div className="score-badge" aria-label={`Score ${scan.score} out of 100`}>
-            <span className="score-badge__val">{scan.score}</span>
-            <span className="score-badge__max">/100</span>
-          </div>
-          {typeof scan.mergeRiskScore === 'number' && (
-            <div
-              className="score-badge score-badge--risk"
-              title="Deterministic Merge Risk Score (0-100) weighted by critical paths, blast radius, and public route exposure"
-            >
-              <span className="score-badge__max">Merge Risk</span>
-              <span className="score-badge__val">{scan.mergeRiskScore}</span>
-            </div>
-          )}
           <div className="summary-card__title-block">
             <p className="summary-card__repo">{scan.sourceLabel}</p>
             <p className="summary-card__meta">
-              {scan.filesScanned} file{scan.filesScanned === 1 ? '' : 's'} scanned
-              {scan.linesScanned > 0 ? ` · ${scan.linesScanned.toLocaleString()} lines` : ''}
+              {scan.linesScanned > 0 ? `${scan.linesScanned.toLocaleString()} lines` : 'Live audit'}
               {scan.blastRadiusSummary
                 ? ` · ${scan.blastRadiusSummary.totalGraphEdges} graph edges`
                 : ''}
@@ -90,11 +76,10 @@ export function ScorecardSummary({
               {scan.llmTelemetry?.llmStatus === 'live'
                 ? ` · AI Verified (${scan.llmTelemetry.reasoningModel || scan.llmTelemetry.provider})`
                 : scan.llmTelemetry?.llmStatus === 'fallback_no_key'
-                  ? ' · Static + AST (no LLM key)'
+                  ? ' · Static + AST'
                   : scan.planTier === 'free'
                     ? ' · Layer 1 ($0 AI)'
                     : ''}
-              {scan.totalFixUsd > 0 ? ` · Est. fix $${scan.totalFixUsd}` : ''}
             </p>
           </div>
         </div>
@@ -138,6 +123,60 @@ export function ScorecardSummary({
         </div>
       </div>
 
+      {/* 4-Cell Architectural Metric Strip */}
+      <div className="metric-strip" aria-label="Key audit metrics">
+        <div className="metric-cell">
+          <span className="metric-cell__label">Safety Score</span>
+          <span
+            className={`metric-cell__value ${
+              scan.score >= 80
+                ? 'metric-cell__value--good'
+                : scan.score >= 50
+                  ? 'metric-cell__value--warn'
+                  : 'metric-cell__value--crit'
+            }`}
+          >
+            <span>{scan.score}</span>
+            <span className="metric-cell__unit">/100</span>
+          </span>
+        </div>
+
+        <div className="metric-cell">
+          <span className="metric-cell__label">Merge Risk</span>
+          <span
+            className={`metric-cell__value ${
+              (scan.mergeRiskScore ?? 0) >= 65
+                ? 'metric-cell__value--crit'
+                : (scan.mergeRiskScore ?? 0) >= 35
+                  ? 'metric-cell__value--warn'
+                  : ''
+            }`}
+          >
+            <span>{typeof scan.mergeRiskScore === 'number' ? scan.mergeRiskScore : '—'}</span>
+            {typeof scan.mergeRiskScore === 'number' && (
+              <span className="metric-cell__unit">/100</span>
+            )}
+          </span>
+        </div>
+
+        <div className="metric-cell">
+          <span className="metric-cell__label">Files Scanned</span>
+          <span className="metric-cell__value">
+            <span>{scan.filesScanned}</span>
+            <span className="metric-cell__unit">
+              file{scan.filesScanned === 1 ? '' : 's'}
+            </span>
+          </span>
+        </div>
+
+        <div className="metric-cell">
+          <span className="metric-cell__label">Fair Fix Est.</span>
+          <span className="metric-cell__value">
+            <span>{scan.totalFixUsd > 0 ? `$${scan.totalFixUsd}` : '$0'}</span>
+          </span>
+        </div>
+      </div>
+
       {/* AI Codebase & File Structure Overview */}
       {scan.architectureOverview && (
         <div className="summary-disclosure">
@@ -176,17 +215,7 @@ export function ScorecardSummary({
                 {scan.architectureOverview.techStack.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {scan.architectureOverview.techStack.map((tech) => (
-                      <span
-                        key={tech}
-                        style={{
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          fontSize: '0.72rem',
-                          border: '1px solid var(--border-default)',
-                          background: 'var(--bg-surface-elevated)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
+                      <span key={tech} className="tech-tag">
                         {tech}
                       </span>
                     ))}

@@ -1,5 +1,6 @@
-import { BarChart3, Crown, PanelLeftOpen, Plus, Wallet } from 'lucide-react';
+import { BarChart3, Crown, Moon, PanelLeftOpen, Plus, Sun, Wallet } from 'lucide-react';
 import type { WalletApiSummary } from '../lib/apiClient';
+import type { ThemeMode } from '../lib/theme';
 import type { WorkspaceMode } from '../types/audit';
 
 interface TopBarProps {
@@ -11,6 +12,8 @@ interface TopBarProps {
   findingCount: number;
   engineOnline?: boolean;
   wallet?: WalletApiSummary | null;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onOpenPricing?: () => void;
   onOpenBilling?: () => void;
   onOpenAdminMargins?: () => void;
@@ -26,6 +29,8 @@ export function TopBar({
   findingCount,
   engineOnline = false,
   wallet = null,
+  theme,
+  onToggleTheme,
   onOpenPricing,
   onOpenBilling,
   onOpenAdminMargins,
@@ -51,7 +56,7 @@ export function TopBar({
             onClick={onExpandSidebar}
             aria-label="Open sidebar"
           >
-            <PanelLeftOpen size={17} strokeWidth={1.6} aria-hidden="true" />
+            <PanelLeftOpen size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
         )}
         {sessionTitle && <span className="topbar__title">{sessionTitle}</span>}
@@ -86,48 +91,39 @@ export function TopBar({
       </div>
 
       <div className="topbar__right">
-        {isSubscribed && (
+        {isSubscribed ? (
           <button
             type="button"
-            className="status-pill"
+            className="status-pill status-pill--clickable status-pill--pro topbar__hide-mobile"
             onClick={onOpenPricing ?? onOpenBilling}
             title="Active CodeCherry Pro subscription"
-            style={{
-              cursor: 'pointer',
-              color: 'var(--accent-green)',
-              background: 'var(--accent-green-soft)',
-              borderColor: 'var(--accent-green-border)',
-              fontWeight: 600,
-            }}
           >
             <Crown size={13} strokeWidth={1.8} aria-hidden="true" />
             <span>Subscribed · Pro</span>
           </button>
-        )}
-
-        {onOpenPricing && !isSubscribed && (
-          <button
-            type="button"
-            className="status-pill"
-            onClick={onOpenPricing}
-            title="View CodeCherry pricing plans (Pro ₹1,100/mo)"
-            style={{ cursor: 'pointer' }}
-          >
-            <span>Pricing</span>
-          </button>
+        ) : (
+          onOpenPricing && (
+            <button
+              type="button"
+              className="status-pill status-pill--clickable topbar__hide-mobile"
+              onClick={onOpenPricing}
+              title="View CodeCherry pricing plans (Pro ₹1,100/mo)"
+            >
+              <span>Pricing</span>
+            </button>
+          )
         )}
 
         {onOpenBilling && (
           <button
             type="button"
-            className="status-pill"
+            className="status-pill status-pill--clickable topbar__hide-mobile"
             onClick={onOpenBilling}
             title="View CodeCherry AI credit wallet & Razorpay plans"
-            style={{ cursor: 'pointer' }}
           >
             <Wallet size={13} strokeWidth={1.7} aria-hidden="true" />
             <span>
-              {planBadge} · {wallet?.scansAvailable ?? 0} scans · {wallet?.chatsAvailable ?? 3} chats
+              {planBadge} · {wallet?.scansAvailable ?? 0} scans
             </span>
           </button>
         )}
@@ -135,17 +131,17 @@ export function TopBar({
         {wallet?.isAdmin && onOpenAdminMargins && (
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn icon-btn--bordered topbar__hide-mobile"
             onClick={onOpenAdminMargins}
             aria-label="Open admin margins dashboard"
             title="Admin Margins & Prepay Tracker"
           >
-            <BarChart3 size={16} strokeWidth={1.6} aria-hidden="true" />
+            <BarChart3 size={15} strokeWidth={1.6} aria-hidden="true" />
           </button>
         )}
 
         <span
-          className="status-pill"
+          className="status-pill topbar__hide-mobile"
           title={
             engineOnline
               ? 'Connected to live CodeCherry auditing engine (metered Gemini gateway, AST graph, DAST)'
@@ -153,20 +149,34 @@ export function TopBar({
           }
         >
           <span
-            className="status-pill__dot"
-            style={{ backgroundColor: engineOnline ? 'var(--accent-green)' : 'var(--accent-amber)' }}
+            className={`status-pill__dot ${engineOnline ? '' : 'status-pill__dot--local'}`}
             aria-hidden="true"
           />
-          <span>{engineOnline ? 'Engine · Live' : 'Browser · Local'}</span>
+          <span>{engineOnline ? 'Live' : 'Local'}</span>
         </span>
+
         <button
           type="button"
-          className="icon-btn"
-          onClick={onNewScan}
-          aria-label="Start new scan"
-          title="New scan"
+          className="icon-btn icon-btn--bordered"
+          onClick={onToggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
         >
-          <Plus size={17} strokeWidth={1.6} aria-hidden="true" />
+          {theme === 'dark' ? (
+            <Sun size={15} strokeWidth={1.7} aria-hidden="true" />
+          ) : (
+            <Moon size={15} strokeWidth={1.7} aria-hidden="true" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn icon-btn--bordered"
+          onClick={onNewScan}
+          aria-label="Start new audit"
+          title="New audit"
+        >
+          <Plus size={16} strokeWidth={1.7} aria-hidden="true" />
         </button>
       </div>
     </header>

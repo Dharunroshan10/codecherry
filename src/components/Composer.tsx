@@ -86,7 +86,6 @@ function InlineUploadCard({ upload }: { upload: UploadProgress }) {
           className="composer__upload-rail-fill"
           style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, smooth / 100))})` }}
         />
-        {!done && <div className="composer__upload-rail-sheen" />}
       </div>
     </div>
   );

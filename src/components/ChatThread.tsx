@@ -239,7 +239,7 @@ function CodexWorkBlock({
             ) : (
               <StatusLoader variant={activeVariant} compact />
             )}
-            <span className={isDone ? 'work-block__done-text' : 'shimmer-text'}>
+            <span className={isDone ? 'work-block__done-text' : 'status-label-text'}>
               {status?.label ?? uploadProgress?.title ?? 'Working...'}
             </span>
           </div>
@@ -268,7 +268,6 @@ function CodexWorkBlock({
             className={`work-block__rail-fill ${isDone ? 'work-block__rail-fill--done' : ''}`}
             style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, smoothPercent / 100))})` }}
           />
-          {!isDone && <div className="work-block__rail-sheen" />}
         </div>
 
         <ul className="work-block__steps" aria-label="Scan progress steps">

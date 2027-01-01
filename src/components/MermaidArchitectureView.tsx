@@ -189,7 +189,7 @@ export function MermaidArchitectureView({ mermaid }: { mermaid: string }) {
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(235, 235, 242, 0.55)" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--diagram-edge)" />
               </marker>
             </defs>
 
@@ -205,14 +205,14 @@ export function MermaidArchitectureView({ mermaid }: { mermaid: string }) {
                     y={layout.padY}
                     width={layout.colWidth}
                     height={boxH}
-                    rx="10"
-                    fill="rgba(255, 255, 255, 0.022)"
-                    stroke="rgba(255, 255, 255, 0.11)"
+                    rx="8"
+                    fill="var(--diagram-sg-bg)"
+                    stroke="var(--diagram-sg-border)"
                   />
                   <text
                     x={colX + 12}
                     y={layout.padY + 20}
-                    fill="rgba(235, 235, 242, 0.7)"
+                    fill="var(--diagram-sg-title)"
                     fontSize="11"
                     fontWeight="600"
                   >
@@ -257,8 +257,8 @@ export function MermaidArchitectureView({ mermaid }: { mermaid: string }) {
                   key={`${edge.from}-${edge.to}-${idx}`}
                   d={d}
                   fill="none"
-                  stroke="rgba(235, 235, 242, 0.42)"
-                  strokeWidth="1.35"
+                  stroke="var(--diagram-edge)"
+                  strokeWidth="1.25"
                   strokeDasharray={edge.dashed ? '4 4' : undefined}
                   markerEnd="url(#mermaid-arrow)"
                 />
@@ -272,22 +272,22 @@ export function MermaidArchitectureView({ mermaid }: { mermaid: string }) {
                 if (!box) return null;
                 const fill =
                   node.tone === 'crit'
-                    ? 'rgba(248, 81, 73, 0.18)'
+                    ? 'var(--sev-critical-bg)'
                     : node.tone === 'warn'
-                      ? 'rgba(249, 115, 22, 0.16)'
-                      : '#141418';
+                      ? 'var(--sev-high-bg)'
+                      : 'var(--diagram-node-bg)';
                 const stroke =
                   node.tone === 'crit'
-                    ? 'rgba(248, 81, 73, 0.65)'
+                    ? 'var(--sev-critical-border)'
                     : node.tone === 'warn'
-                      ? 'rgba(249, 115, 22, 0.58)'
-                      : 'rgba(255, 255, 255, 0.16)';
+                      ? 'var(--sev-high-border)'
+                      : 'var(--diagram-node-border)';
                 const textFill =
                   node.tone === 'crit'
-                    ? '#ffdcd7'
+                    ? 'var(--sev-critical-text)'
                     : node.tone === 'warn'
-                      ? '#ffedd5'
-                      : '#f4f4f6';
+                      ? 'var(--sev-high-text)'
+                      : 'var(--diagram-node-text)';
 
                 return (
                   <g key={node.id}>
@@ -296,10 +296,10 @@ export function MermaidArchitectureView({ mermaid }: { mermaid: string }) {
                       y={box.y}
                       width={box.w}
                       height={box.h}
-                      rx="7"
+                      rx="6"
                       fill={fill}
                       stroke={stroke}
-                      strokeWidth="1.25"
+                      strokeWidth="1.2"
                     />
                     <text
                       x={box.x + 10}

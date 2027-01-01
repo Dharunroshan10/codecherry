@@ -59,8 +59,8 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
   }
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 24px 64px' }}>
-      <div style={{ maxWidth: 1120, margin: '0 auto' }}>
+    <div className="admin-page">
+      <div className="admin-page__inner">
         <div
           style={{
             display: 'flex',
@@ -71,41 +71,12 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
             flexWrap: 'wrap',
           }}
         >
-          <button
-            type="button"
-            onClick={onBack}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--border-default)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-            }}
-          >
-            <ArrowLeft size={15} />
+          <button type="button" className="btn-secondary" onClick={onBack}>
+            <ArrowLeft size={14} />
             <span>Back to Workspace</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 12px',
-              borderRadius: 10,
-              border: '1px solid var(--border-default)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              fontSize: 13,
-            }}
-          >
+          <button type="button" className="btn-secondary" onClick={() => void loadData()}>
             <RefreshCw size={14} />
             <span>Refresh Live Telemetry</span>
           </button>
@@ -164,17 +135,10 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
         {data && (
           <>
             {/* Top KPI Cards */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: 14,
-                marginBottom: 22,
-              }}
-            >
-              <div className="admin-kpi-card" style={{ padding: 18, borderRadius: 16, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div className="admin-kpi-grid">
+              <div className="admin-card">
                 <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>Total Revenue (Captured)</div>
-                <div style={{ fontSize: 24, fontWeight: 700, color: 'var(--accent-green)' }}>
+                <div style={{ fontSize: 24, fontWeight: 700, color: 'var(--accent-green)', fontFamily: 'var(--font-mono)' }}>
                   {formatInrFromPaise(data.totalRevenuePaise, true)}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
@@ -182,9 +146,9 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
                 </div>
               </div>
 
-              <div className="admin-kpi-card" style={{ padding: 18, borderRadius: 16, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div className="admin-card">
                 <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>Total Gemini Spend</div>
-                <div style={{ fontSize: 24, fontWeight: 700 }}>
+                <div style={{ fontSize: 24, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-white)' }}>
                   {formatInrFromPaise(data.totalAiSpendPaise, true)}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
@@ -192,12 +156,13 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
                 </div>
               </div>
 
-              <div className="admin-kpi-card" style={{ padding: 18, borderRadius: 16, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div className="admin-card">
                 <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>Net Gross Margin</div>
                 <div
                   style={{
                     fontSize: 24,
                     fontWeight: 700,
+                    fontFamily: 'var(--font-mono)',
                     color: data.grossMarginPercent >= 80 ? 'var(--accent-green)' : 'var(--accent-amber)',
                   }}
                 >
@@ -209,17 +174,12 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
               </div>
 
               <div
-                className="admin-kpi-card"
-                style={{
-                  padding: 18,
-                  borderRadius: 16,
-                  background: 'var(--bg-surface)',
-                  border:
-                    data.prepayTracker.estimatedPrepayPaiseRemaining <=
-                    data.prepayTracker.lowBalanceAlertThresholdPaise
-                      ? '1.5px solid var(--sev-critical-border)'
-                      : '1px solid var(--border-subtle)',
-                }}
+                className={`admin-card ${
+                  data.prepayTracker.estimatedPrepayPaiseRemaining <=
+                  data.prepayTracker.lowBalanceAlertThresholdPaise
+                    ? 'admin-card--alert'
+                    : ''
+                }`}
               >
                 <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span>Estimated Google Prepay Balance</span>
@@ -228,7 +188,7 @@ export function AdminMarginsView({ onBack }: AdminMarginsViewProps) {
                     <AlertTriangle size={14} style={{ color: 'var(--sev-critical-text)' }} />
                   )}
                 </div>
-                <div style={{ fontSize: 24, fontWeight: 700 }}>
+                <div style={{ fontSize: 24, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-white)' }}>
                   {formatInrFromPaise(data.prepayTracker.estimatedPrepayPaiseRemaining, true)}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>

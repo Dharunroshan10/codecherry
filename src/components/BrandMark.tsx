@@ -1,4 +1,4 @@
-export type BrandAccent = 'green' | 'blue' | 'violet' | 'amber';
+export type BrandAccent = 'green' | 'blue' | 'violet' | 'amber' | 'cherry';
 
 interface BrandMarkProps {
   className?: string;
@@ -11,13 +11,13 @@ export function BrandMark({
   highlighted = false,
   accent = null,
 }: BrandMarkProps) {
-  const activeAccent = accent ?? (highlighted ? 'green' : null);
+  const isActive = Boolean(accent || highlighted);
 
   return (
     <img
       src="/codecherry-mark.png"
       alt="CodeCherry"
-      className={`brand-mark ${activeAccent ? `brand-mark--${activeAccent}` : ''} ${className}`}
+      className={`brand-mark ${isActive ? 'brand-mark--active' : ''} ${className}`}
       draggable={false}
     />
   );

@@ -114,7 +114,7 @@ export function StatusLoader({
         )}
       </span>
 
-      {label && <span className="shimmer-text">{label}</span>}
+      {label && <span className="status-label-text">{label}</span>}
     </span>
   );
 }

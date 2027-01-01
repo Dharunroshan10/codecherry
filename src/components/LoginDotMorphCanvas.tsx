@@ -615,6 +615,9 @@ export function LoginDotMorphCanvas({ activeScene }: LoginDotMorphCanvasProps) {
         ctx.textBaseline = 'middle';
       }
 
+      const isLight = document.documentElement.dataset.theme === 'light';
+      const dotRgb = isLight ? '15, 15, 18' : '244, 245, 248';
+
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         const target = computeTarget(sceneIdx, i, t, rotY, rotX, cx, cy, unit);
 
@@ -646,7 +649,8 @@ export function LoginDotMorphCanvas({ activeScene }: LoginDotMorphCanvasProps) {
           continue;
         }
 
-        ctx.fillStyle = `rgba(244, 245, 248, ${alpha.toFixed(3)})`;
+        const scaledAlpha = isLight ? Math.min(0.82, alpha * 0.72) : alpha;
+        ctx.fillStyle = `rgba(${dotRgb}, ${scaledAlpha.toFixed(3)})`;
         if (drawAscii && target.ch && target.ch !== '.' && i % 2 === 0) {
           ctx.fillText(target.ch, px, py);
         } else {

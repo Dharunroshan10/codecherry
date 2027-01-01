@@ -265,12 +265,7 @@ export function FindingCard({
               <div className="finding-telemetry-pills">
                 {finding.verifierVerdict?.verified && (
                   <span
-                    className="telemetry-badge"
-                    style={{
-                      color: 'var(--accent-green)',
-                      borderColor: 'var(--accent-green-border)',
-                      background: 'var(--accent-green-soft)',
-                    }}
+                    className="telemetry-badge telemetry-badge--verified"
                     title={finding.verifierVerdict.negativeControlNotes}
                   >
                     <ShieldCheck size={11} strokeWidth={1.9} aria-hidden="true" />
@@ -283,12 +278,7 @@ export function FindingCard({
                 {finding.vaccinePatch?.vaccineStatus === 'VACCINE_VERIFIED' && (
                   <button
                     type="button"
-                    className="telemetry-badge telemetry-badge--btn"
-                    style={{
-                      color: 'var(--accent-green)',
-                      borderColor: 'var(--accent-green-border)',
-                      background: 'var(--accent-green-soft)',
-                    }}
+                    className="telemetry-badge telemetry-badge--btn telemetry-badge--verified"
                     onClick={() => setVaccineOpen((p) => !p)}
                     title="Surgical patch verified via in-memory re-scan"
                   >
@@ -356,63 +346,34 @@ export function FindingCard({
             <p className="comment-card__summary">{finding.summary}</p>
 
             {vaccineOpen && finding.vaccinePatch && (
-              <div
-                style={{
-                  marginTop: 12,
-                  padding: '12px 14px',
-                  borderRadius: 10,
-                  background: 'var(--bg-code)',
-                  border: '1px solid var(--accent-green-border)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    marginBottom: 8,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--accent-green)',
-                  }}
-                >
+              <div className="vaccine-drawer">
+                <div className="vaccine-drawer__head">
                   <span>Closed-Loop Vaccine Patch ({finding.vaccinePatch.vaccineStatus})</span>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 500, color: 'var(--text-dim)' }}>
+                  <span className="vaccine-drawer__loc">
                     {finding.vaccinePatch.targetFile}:{finding.vaccinePatch.startLine}
                   </span>
                 </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 11.5,
-                    lineHeight: 1.55,
-                    overflowX: 'auto',
-                  }}
-                >
-                  {finding.vaccinePatch.unifiedDiff.split('\n').map((line, i) => (
-                    <div
-                      key={`${i}-${line.slice(0, 10)}`}
-                      style={{
-                        color: line.startsWith('+') && !line.startsWith('+++')
-                          ? 'var(--diff-add-text)'
-                          : line.startsWith('-') && !line.startsWith('---')
-                            ? 'var(--diff-del-text)'
-                            : 'var(--text-dim)',
-                        background: line.startsWith('+') && !line.startsWith('+++')
-                          ? 'var(--diff-add-bg)'
-                          : line.startsWith('-') && !line.startsWith('---')
-                            ? 'var(--diff-del-bg)'
-                            : 'transparent',
-                        padding: '0 6px',
-                      }}
-                    >
-                      {line}
-                    </div>
-                  ))}
+                <pre className="vaccine-drawer__pre">
+                  {finding.vaccinePatch.unifiedDiff.split('\n').map((line, i) => {
+                    const isAdd = line.startsWith('+') && !line.startsWith('+++');
+                    const isDel = line.startsWith('-') && !line.startsWith('---');
+                    return (
+                      <div
+                        key={`${i}-${line.slice(0, 10)}`}
+                        className={`vaccine-drawer__line ${
+                          isAdd
+                            ? 'vaccine-drawer__line--add'
+                            : isDel
+                              ? 'vaccine-drawer__line--del'
+                              : ''
+                        }`}
+                      >
+                        {line}
+                      </div>
+                    );
+                  })}
                 </pre>
-                <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                <div className="vaccine-drawer__verify">
                   <strong>Verification check:</strong> {finding.vaccinePatch.verificationCheck}
                 </div>
               </div>

@@ -1,139 +1,244 @@
 /* ==========================================================================
-   CodeCherry — Modern Apple-Grade Obsidian Design System (/appledesing)
-   Top-down studio shine, fade-gradient display typography, tactile hover
-   emerald state on code/folder actions, and high-contrast readable chat.
+   CodeCherry — Flat Architectural Monochrome Design System
+   Zero gradients. Zero drop shadows. Zero glows.
+   Pure Black Dark Theme + Crisp White Light Theme + Signature Cherry Accent.
    ========================================================================== */
 
-:root {
-  --bg-canvas: #08080a;
-  --bg-sidebar: rgba(14, 14, 17, 0.88);
-  --bg-glass-chrome: rgba(11, 11, 14, 0.76);
-  --bg-surface: rgba(20, 20, 24, 0.86);
-  --bg-surface-solid: #141418;
-  --bg-surface-elevated: rgba(28, 28, 34, 0.88);
-  --bg-surface-pressed: #25252d;
-  --bg-code: #0a0a0d;
-  --bg-code-highlight: rgba(255, 255, 255, 0.09);
-  --bg-composer: rgba(22, 22, 27, 0.82);
-  --bg-popover: rgba(26, 26, 32, 0.94);
-  --bg-hover: rgba(255, 255, 255, 0.06);
+:root,
+[data-theme="dark"] {
+  /* Core flat monochrome surfaces (OLED Black -> Slate Steps) */
+  --bg-canvas: #000000;
+  --bg-sidebar: #09090b;
+  --bg-chrome: #09090b;
+  --bg-surface: #0d0d10;
+  --bg-surface-solid: #0d0d10;
+  --bg-surface-elevated: #141418;
+  --bg-surface-pressed: #1d1d22;
+  --bg-code: #060608;
+  --bg-code-highlight: #18181d;
+  --bg-composer: #0d0d10;
+  --bg-popover: #111115;
+  --bg-hover: #141418;
+  --bg-subtle-fill: #121216;
 
-  /* Specular hairline borders & top-edge shine */
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-default: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.25);
-  --border-focus: rgba(255, 255, 255, 0.44);
-  --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.11);
-  --rim-top-strong: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  /* Crisp 1px architectural hairline borders */
+  --border-subtle: #1c1c21;
+  --border-default: #27272d;
+  --border-strong: #3f3f48;
+  --border-focus: #fafafa;
 
-  /* High-readability typography + fade stops */
-  --text-white: #ffffff;
-  --text-primary: rgba(245, 245, 247, 0.94);
-  --text-body: rgba(240, 240, 246, 0.85);
-  --text-muted: rgba(235, 235, 242, 0.66);
-  --text-dim: rgba(230, 230, 238, 0.48);
-  --text-fade-end: rgba(245, 245, 247, 0.54);
-  --text-gutter: rgba(225, 225, 235, 0.44);
+  /* High-contrast monochrome typography */
+  --text-white: #fafafa;
+  --text-primary: #e4e4e7;
+  --text-body: #b8b8c2;
+  --text-muted: #8a8a96;
+  --text-dim: #63636e;
+  --text-gutter: #555560;
 
-  /* Interactive source hover accents */
+  /* Signature accent: CodeCherry Crimson (used with strict restraint) */
+  --accent-cherry: #fb375b;
+  --accent-cherry-hover: #e11d48;
+  --accent-cherry-soft: #220910;
+  --accent-cherry-border: #5c1628;
+  --accent-cherry-on: #ffffff;
+
+  /* Functional semantic accents (flat opaque tints, zero neon glow) */
   --accent-green: #34d399;
-  --accent-green-soft: rgba(52, 211, 153, 0.14);
-  --accent-green-border: rgba(52, 211, 153, 0.42);
-  --accent-green-glow: rgba(52, 211, 153, 0.28);
+  --accent-green-soft: #091c15;
+  --accent-green-border: #174c37;
 
   --accent-blue: #60a5fa;
-  --accent-blue-soft: rgba(96, 165, 250, 0.14);
-  --accent-blue-border: rgba(96, 165, 250, 0.44);
-  --accent-blue-glow: rgba(96, 165, 250, 0.28);
+  --accent-blue-soft: #0a1728;
+  --accent-blue-border: #1d3f6b;
 
   --accent-violet: #a78bfa;
-  --accent-violet-soft: rgba(167, 139, 250, 0.14);
-  --accent-violet-border: rgba(167, 139, 250, 0.44);
-  --accent-violet-glow: rgba(167, 139, 250, 0.28);
+  --accent-violet-soft: #161029;
+  --accent-violet-border: #3a2968;
 
   --accent-amber: #fbbf24;
-  --accent-amber-soft: rgba(251, 191, 36, 0.14);
-  --accent-amber-border: rgba(251, 191, 36, 0.44);
-  --accent-amber-glow: rgba(251, 191, 36, 0.28);
+  --accent-amber-soft: #1f1707;
+  --accent-amber-border: #543e11;
 
-  /* Top-down studio shining */
-  --shine-beam: rgba(255, 255, 255, 0.085);
-  --shine-beam-mid: rgba(255, 255, 255, 0.032);
-  --shine-line: rgba(255, 255, 255, 0.36);
-
-  /* Primary inverse control */
-  --btn-primary-bg: #f5f5f7;
-  --btn-primary-hover: #ffffff;
+  /* Primary inverse control (High-contrast white on black) */
+  --btn-primary-bg: #fafafa;
+  --btn-primary-hover: #e4e4e7;
   --btn-primary-text: #09090b;
 
-  /* Monochrome tonal severity hierarchy */
-  --sev-critical-text: #ff9b9b;
-  --sev-critical-bg: rgba(248, 81, 73, 0.16);
-  --sev-critical-border: rgba(248, 81, 73, 0.48);
+  /* Severity palette (flat solid tints) */
+  --sev-critical-text: #fca5a5;
+  --sev-critical-bg: #200c0e;
+  --sev-critical-border: #5d1d22;
 
-  --sev-high-text: #ffc27a;
-  --sev-high-bg: rgba(249, 115, 22, 0.15);
-  --sev-high-border: rgba(249, 115, 22, 0.45);
+  --sev-high-text: #fdba74;
+  --sev-high-bg: #201209;
+  --sev-high-border: #5c3114;
 
-  --sev-medium-text: #fde68a;
-  --sev-medium-bg: rgba(234, 179, 8, 0.13);
-  --sev-medium-border: rgba(234, 179, 8, 0.38);
+  --sev-medium-text: #fde047;
+  --sev-medium-bg: #1c1807;
+  --sev-medium-border: #524412;
 
-  --sev-low-text: rgba(235, 235, 242, 0.72);
-  --sev-low-bg: rgba(255, 255, 255, 0.05);
-  --sev-low-border: rgba(255, 255, 255, 0.16);
+  --sev-low-text: #a1a1aa;
+  --sev-low-bg: #141418;
+  --sev-low-border: #2c2c33;
 
-  /* GitHub / CodeRabbit diff colors (green added / red removed) */
-  --diff-add-bg: rgba(46, 160, 67, 0.16);
-  --diff-add-gutter-bg: rgba(46, 160, 67, 0.28);
-  --diff-add-bar: #3fb950;
-  --diff-add-text: #aff5b4;
-  --diff-del-bg: rgba(248, 81, 73, 0.16);
-  --diff-del-gutter-bg: rgba(248, 81, 73, 0.28);
-  --diff-del-bar: #f85149;
-  --diff-del-text: #ffdcd7;
+  /* Unified diff lines (flat solid tints) */
+  --diff-add-bg: #0a1f14;
+  --diff-add-gutter-bg: #0f2c1c;
+  --diff-add-bar: #22c55e;
+  --diff-add-text: #bbf7d0;
+  --diff-del-bg: #220c0e;
+  --diff-del-gutter-bg: #311215;
+  --diff-del-bar: #ef4444;
+  --diff-del-text: #fecaca;
 
-  /* Loader luminance ramp */
-  --loader-ink: #f5f5f7;
-  --loader-mid: rgba(245, 245, 247, 0.5);
-  --loader-dim: rgba(245, 245, 247, 0.14);
-  --loader-glow: rgba(255, 255, 255, 0.28);
-  --loader-tile-bg: rgba(255, 255, 255, 0.035);
+  /* Monochrome loader ink */
+  --loader-ink: #fafafa;
+  --loader-mid: #8a8a96;
+  --loader-dim: #2b2b32;
 
-  /* Overlays & elevation */
-  --overlay-backdrop: rgba(0, 0, 0, 0.65);
-  --overlay-drop: rgba(8, 8, 10, 0.88);
-  --shadow-composer: 0 24px 64px rgba(0, 0, 0, 0.54), 0 2px 12px rgba(0, 0, 0, 0.32);
-  --shadow-card-hover: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 10px rgba(0, 0, 0, 0.26);
-  --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.4);
-  --shadow-modal: 0 32px 84px rgba(0, 0, 0, 0.7);
+  /* Modal & drop scrims (flat opaque alpha, zero blur) */
+  --overlay-backdrop: rgba(0, 0, 0, 0.72);
+  --overlay-drop: rgba(0, 0, 0, 0.92);
+
+  /* Mermaid SVG diagram tokens */
+  --diagram-sg-bg: #0d0d10;
+  --diagram-sg-border: #27272d;
+  --diagram-sg-title: #8a8a96;
+  --diagram-edge: #52525b;
+  --diagram-node-bg: #141418;
+  --diagram-node-border: #32323a;
+  --diagram-node-text: #f4f4f6;
 
   /* Typography */
   --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Radii */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  /* Crisp architectural radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
   --radius-pill: 9999px;
 
-  /* Layout */
-  --sidebar-width: 264px;
-  --topbar-height: 56px;
-  --chat-max-width: 840px;
-  --composer-max-width: 720px;
+  /* Layout metrics */
+  --sidebar-width: 256px;
+  --topbar-height: 52px;
+  --chat-max-width: 860px;
+  --composer-max-width: 740px;
 
-  /* Apple critically damped spring & press curves */
+  /* Apple critically damped spring & tactile press timing */
   --spring-settle: cubic-bezier(0.2, 0.9, 0.24, 1);
   --ease-press: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-press: 100ms;
-  --dur-fast: 190ms;
-  --dur-hover: 240ms;
-  --dur-settle: 340ms;
-  --dur-sheet: 380ms;
+  --dur-press: 90ms;
+  --dur-fast: 150ms;
+  --dur-hover: 180ms;
+  --dur-settle: 280ms;
+}
+
+[data-theme="light"] {
+  /* Core flat monochrome surfaces (Pure White -> Crisp Zinc Steps) */
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #fafafa;
+  --bg-chrome: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-solid: #ffffff;
+  --bg-surface-elevated: #f4f4f5;
+  --bg-surface-pressed: #e4e4e7;
+  --bg-code: #f8f8fa;
+  --bg-code-highlight: #ededf0;
+  --bg-composer: #ffffff;
+  --bg-popover: #ffffff;
+  --bg-hover: #f4f4f5;
+  --bg-subtle-fill: #f7f7f9;
+
+  /* Crisp 1px architectural hairline borders */
+  --border-subtle: #ececf0;
+  --border-default: #dcdce2;
+  --border-strong: #b8b8c4;
+  --border-focus: #09090b;
+
+  /* High-contrast jet-black ink hierarchy */
+  --text-white: #09090b;
+  --text-primary: #18181b;
+  --text-body: #3f3f46;
+  --text-muted: #63636e;
+  --text-dim: #8a8a96;
+  --text-gutter: #9a9aa6;
+
+  /* Signature accent: CodeCherry Crimson */
+  --accent-cherry: #be123c;
+  --accent-cherry-hover: #9f1239;
+  --accent-cherry-soft: #fff1f2;
+  --accent-cherry-border: #fecdd3;
+  --accent-cherry-on: #ffffff;
+
+  /* Functional semantic accents (WCAG AA+ on white) */
+  --accent-green: #047857;
+  --accent-green-soft: #ecfdf5;
+  --accent-green-border: #a7f3d0;
+
+  --accent-blue: #1d4ed8;
+  --accent-blue-soft: #eff6ff;
+  --accent-blue-border: #bfdbfe;
+
+  --accent-violet: #6d28d9;
+  --accent-violet-soft: #f5f3ff;
+  --accent-violet-border: #ddd6fe;
+
+  --accent-amber: #b45309;
+  --accent-amber-soft: #fffbeb;
+  --accent-amber-border: #fde68a;
+
+  /* Primary inverse control (High-contrast jet black on white) */
+  --btn-primary-bg: #09090b;
+  --btn-primary-hover: #27272a;
+  --btn-primary-text: #ffffff;
+
+  /* Severity palette (flat solid tints, high legibility) */
+  --sev-critical-text: #b91c1c;
+  --sev-critical-bg: #fef2f2;
+  --sev-critical-border: #fecaca;
+
+  --sev-high-text: #c2410c;
+  --sev-high-bg: #fff7ed;
+  --sev-high-border: #fed7aa;
+
+  --sev-medium-text: #a16207;
+  --sev-medium-bg: #fefce8;
+  --sev-medium-border: #fde047;
+
+  --sev-low-text: #52525b;
+  --sev-low-bg: #f4f4f5;
+  --sev-low-border: #dcdce2;
+
+  /* Unified diff lines (clean GitHub Light flat tints) */
+  --diff-add-bg: #ecfdf5;
+  --diff-add-gutter-bg: #d1fae5;
+  --diff-add-bar: #16a34a;
+  --diff-add-text: #065f46;
+  --diff-del-bg: #fef2f2;
+  --diff-del-gutter-bg: #fee2e2;
+  --diff-del-bar: #dc2626;
+  --diff-del-text: #991b1b;
+
+  /* Monochrome loader ink */
+  --loader-ink: #09090b;
+  --loader-mid: #63636e;
+  --loader-dim: #d4d4dc;
+
+  /* Modal & drop scrims */
+  --overlay-backdrop: rgba(9, 9, 11, 0.45);
+  --overlay-drop: rgba(255, 255, 255, 0.94);
+
+  /* Mermaid SVG diagram tokens */
+  --diagram-sg-bg: #fafafa;
+  --diagram-sg-border: #dcdce2;
+  --diagram-sg-title: #52525b;
+  --diagram-edge: #a1a1aa;
+  --diagram-node-bg: #ffffff;
+  --diagram-node-border: #d4d4dc;
+  --diagram-node-text: #09090b;
 }
 
 *,
@@ -154,7 +259,6 @@ body,
   font-size: 0.9375rem;
   line-height: 1.55;
   font-optical-sizing: auto;
-  color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -190,8 +294,8 @@ pre {
 }
 
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -199,42 +303,29 @@ pre {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--border-default);
   border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --bg-sidebar: #111115;
-    --bg-glass-chrome: #0d0d11;
-    --bg-composer: #17171c;
-    --bg-popover: #1b1b21;
-  }
-
-  .topbar,
-  .sidebar,
-  .composer,
-  .attach-menu,
-  .modal-card,
-  .modal-backdrop,
-  .drop-overlay {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
+  background: var(--border-strong);
 }
 
 @media (prefers-contrast: more) {
-  :root {
-    --border-subtle: rgba(255, 255, 255, 0.24);
-    --border-default: rgba(255, 255, 255, 0.38);
-    --border-strong: rgba(255, 255, 255, 0.6);
-    --text-body: #ffffff;
-    --text-muted: rgba(245, 245, 247, 0.88);
-    --text-dim: rgba(245, 245, 247, 0.76);
+  [data-theme="dark"] {
+    --border-subtle: #3f3f48;
+    --border-default: #52525c;
+    --border-strong: #8a8a96;
+    --text-body: #fafafa;
+    --text-muted: #d4d4dc;
+  }
+
+  [data-theme="light"] {
+    --border-subtle: #a1a1aa;
+    --border-default: #71717a;
+    --border-strong: #27272a;
+    --text-body: #09090b;
+    --text-muted: #27272a;
   }
 }
 
@@ -244,6 +335,7 @@ pre {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 140ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

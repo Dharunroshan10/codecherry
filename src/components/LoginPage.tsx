@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Check, Copy, KeyRound, Mail, User } from 'lucide-react';
+import { AlertCircle, Check, Copy, KeyRound, Mail, Moon, Sun, User } from 'lucide-react';
 import { trackUserActivity } from '../lib/apiClient';
 import {
   checkBetterAuthStatus,
@@ -8,6 +8,7 @@ import {
   signInWithGoogleBetterAuth,
   signUpWithEmailBetterAuth,
 } from '../lib/authClient';
+import type { ThemeMode } from '../lib/theme';
 import { BrandMark } from './BrandMark';
 import { LOGIN_SCENE_COUNT, LoginDotMorphCanvas } from './LoginDotMorphCanvas';
 
@@ -16,6 +17,8 @@ interface LoginPageProps {
   onOpenPricing?: () => void;
   initialError?: string | null;
   authInitializing?: boolean;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
 }
 
 interface ShowcaseCodeLine {
@@ -140,7 +143,7 @@ function GoogleGlyph() {
   );
 }
 
-function SpinnerArc({ dark = false }: { dark?: boolean }) {
+function SpinnerArc({ inverse = false }: { inverse?: boolean }) {
   return (
     <svg
       width="16"
@@ -154,12 +157,13 @@ function SpinnerArc({ dark = false }: { dark?: boolean }) {
         cx="12"
         cy="12"
         r="8.5"
-        stroke={dark ? 'rgba(10, 10, 12, 0.22)' : 'rgba(255, 255, 255, 0.22)'}
+        stroke="currentColor"
+        strokeOpacity="0.25"
         strokeWidth="2.2"
       />
       <path
         d="M12 3.5a8.5 8.5 0 1 1-6.2 2.7"
-        stroke={dark ? '#0a0a0c' : '#f5f6fa'}
+        stroke={inverse ? 'var(--btn-primary-text)' : 'currentColor'}
         strokeWidth="2.2"
         strokeLinecap="round"
       />
@@ -172,6 +176,8 @@ export function LoginPage({
   onOpenPricing,
   initialError = null,
   authInitializing = false,
+  theme = 'dark',
+  onToggleTheme,
 }: LoginPageProps) {
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
@@ -279,14 +285,27 @@ export function LoginPage({
       <div className="login-frame">
         {/* Left column: Full-height minimalist monochrome auth form */}
         <section className="login-left" aria-label="Account credentials">
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="icon-btn icon-btn--bordered login-theme-btn"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          )}
+
           <motion.div
             className="login-form-wrap"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ type: 'spring', bounce: 0, duration: 0.45 }}
+            transition={{ type: 'spring', bounce: 0, duration: 0.36 }}
           >
             <div className="login-split__brand">
               <BrandMark className="login-split__logo" />
+              <span className="login-split__wordmark">CodeCherry</span>
             </div>
 
             <form className="login-form" onSubmit={(e) => void handleEmailSubmit(e)} noValidate>
@@ -367,7 +386,7 @@ export function LoginPage({
               >
                 {submittingEmail ? (
                   <>
-                    <SpinnerArc dark />
+                    <SpinnerArc inverse />
                     <span>{authMode === 'signup' ? 'Creating account...' : 'Logging in...'}</span>
                   </>
                 ) : (
@@ -487,7 +506,6 @@ export function LoginPage({
         {/* Right column: Full-height 5-formation spring morph canvas + live synchronized code-diff showcase */}
         <section className="login-right" aria-label="CodeCherry live capabilities">
           <LoginDotMorphCanvas activeScene={activeScene} />
-          <div className="login-right__vignette" aria-hidden="true" />
 
           <div className="login-showcase">
             <AnimatePresence mode="wait">

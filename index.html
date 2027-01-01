@@ -1,13 +1,28 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CodeCherry — AI security scanner &amp; fix-prompt chat</title>
+    <title>CodeCherry — AI Code &amp; Security Auditor</title>
     <meta
       name="description"
-      content="Upload your code folder, paste a web link, or connect a public GitHub repo. Get ranked security issues in plain English with copy-ready fix prompts."
+      content="Upload a code folder, paste a web link, or connect a GitHub repo. Get ranked security issues, blast radius graphs, verified vaccine diffs, and copy-ready fix prompts."
     />
+
+    <!-- Prevent theme flash before React hydrates -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('codecherry_theme');
+          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.classList.toggle('dark', theme === 'dark');
+          root.classList.toggle('light', theme === 'light');
+          root.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Favicon -->
     <link rel="icon" type="image/png" href="/favicon.png" />
@@ -17,11 +32,11 @@
     <meta property="og:site_name" content="CodeCherry" />
     <meta
       property="og:title"
-      content="CodeCherry — AI security scanner & fix-prompt chat"
+      content="CodeCherry — AI Code & Security Auditor"
     />
     <meta
       property="og:description"
-      content="Upload your code folder, paste a web link, or connect a public GitHub repo. Get ranked security issues in plain English with copy-ready fix prompts."
+      content="Upload a code folder, paste a web link, or connect a GitHub repo. Get ranked security issues, blast radius graphs, verified vaccine diffs, and copy-ready fix prompts."
     />
     <meta property="og:image" content="/codecherry-logo.png" />
 
@@ -29,11 +44,11 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content="CodeCherry — AI security scanner & fix-prompt chat"
+      content="CodeCherry — AI Code & Security Auditor"
     />
     <meta
       name="twitter:description"
-      content="Upload your code folder, paste a web link, or connect a public GitHub repo. Get ranked security issues in plain English with copy-ready fix prompts."
+      content="Upload a code folder, paste a web link, or connect a GitHub repo. Get ranked security issues, blast radius graphs, verified vaccine diffs, and copy-ready fix prompts."
     />
     <meta name="twitter:image" content="/codecherry-logo.png" />
 

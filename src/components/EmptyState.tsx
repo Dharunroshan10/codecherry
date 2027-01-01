@@ -1,7 +1,6 @@
-import { useState } from 'react';
-import { FileCode2, FileSearch, FolderOpen, GitBranch, Globe } from 'lucide-react';
+import { FileSearch, FolderOpen, GitBranch, Globe } from 'lucide-react';
 import type { ScanDepth } from '../types/audit';
-import { BrandMark, type BrandAccent } from './BrandMark';
+import { BrandMark } from './BrandMark';
 import type { UploadProgress } from './ChatThread';
 import { Composer, type AttachedPreview } from './Composer';
 
@@ -38,15 +37,13 @@ export function EmptyState({
   busy,
   uploadState = null,
 }: EmptyStateProps) {
-  const [logoAccent, setLogoAccent] = useState<BrandAccent | null>(null);
-
   return (
     <div className="empty-state">
       <div className="empty-state__hero">
-        <BrandMark className="empty-state__mark" accent={logoAccent} />
-        <h1 className="empty-state__heading">What should we audit today?</h1>
+        <BrandMark className="empty-state__mark" />
+        <h1 className="empty-state__heading">Audit code before it ships.</h1>
         <p className="empty-state__sub">
-          Upload a code folder, paste a web link, or connect a public repo — get every issue ranked with a copy-ready fix prompt.
+          Drop a folder, connect a GitHub repo, or probe a live URL — get a 0–100 scorecard, attack chains, verified diffs, and copy-ready fix prompts.
         </p>
       </div>
 
@@ -69,56 +66,75 @@ export function EmptyState({
           autoFocus
         />
 
-        <div className="quick-strip" role="group" aria-label="Quick start options">
+        <div className="source-grid" role="group" aria-label="Quick start audit sources">
           <button
             type="button"
-            className="quick-btn quick-btn--folder"
+            className="source-card"
             onClick={onPickFolder}
-            onMouseEnter={() => setLogoAccent('green')}
-            onMouseLeave={() => setLogoAccent(null)}
           >
-            <FolderOpen size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>Choose folder</span>
+            <span className="source-card__icon" aria-hidden="true">
+              <FolderOpen size={15} strokeWidth={1.7} />
+            </span>
+            <span className="source-card__text">
+              <span className="source-card__title">Upload folder</span>
+              <span className="source-card__desc">Local directory or .zip archive</span>
+            </span>
           </button>
+
           <button
             type="button"
-            className="quick-btn quick-btn--folder"
-            onClick={onPickFiles}
-            onMouseEnter={() => setLogoAccent('green')}
-            onMouseLeave={() => setLogoAccent(null)}
-          >
-            <FileCode2 size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>Attach files</span>
-          </button>
-          <button
-            type="button"
-            className="quick-btn quick-btn--blue"
-            onClick={onOpenUrlModal}
-            onMouseEnter={() => setLogoAccent('blue')}
-            onMouseLeave={() => setLogoAccent(null)}
-          >
-            <Globe size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>Web link</span>
-          </button>
-          <button
-            type="button"
-            className="quick-btn quick-btn--violet"
+            className="source-card"
             onClick={onOpenRepoModal}
-            onMouseEnter={() => setLogoAccent('violet')}
-            onMouseLeave={() => setLogoAccent(null)}
           >
-            <GitBranch size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>Connect repo</span>
+            <span className="source-card__icon" aria-hidden="true">
+              <GitBranch size={15} strokeWidth={1.7} />
+            </span>
+            <span className="source-card__text">
+              <span className="source-card__title">Connect repo</span>
+              <span className="source-card__desc">Public GitHub URL or PR diff</span>
+            </span>
           </button>
+
           <button
             type="button"
-            className="quick-btn quick-btn--accent quick-btn--amber"
-            onClick={onAuditWorkspace}
-            onMouseEnter={() => setLogoAccent('amber')}
-            onMouseLeave={() => setLogoAccent(null)}
+            className="source-card"
+            onClick={onOpenUrlModal}
           >
-            <FileSearch size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>Audit this workspace</span>
+            <span className="source-card__icon" aria-hidden="true">
+              <Globe size={15} strokeWidth={1.7} />
+            </span>
+            <span className="source-card__text">
+              <span className="source-card__title">Probe live URL</span>
+              <span className="source-card__desc">Headers, bundles, CSP &amp; RLS</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="source-card source-card--cherry"
+            onClick={onAuditWorkspace}
+          >
+            <span className="source-card__icon" aria-hidden="true">
+              <FileSearch size={15} strokeWidth={1.7} />
+            </span>
+            <span className="source-card__text">
+              <span className="source-card__title">Audit workspace</span>
+              <span className="source-card__desc">Run full live self-audit now</span>
+            </span>
+          </button>
+        </div>
+
+        <div className="spec-strip">
+          <span>Layer 1 Deterministic · $0</span>
+          <span className="spec-strip__sep" aria-hidden="true">/</span>
+          <span>AST Blast Radius &amp; Attack Chains</span>
+          <span className="spec-strip__sep" aria-hidden="true">/</span>
+          <button
+            type="button"
+            className="spec-strip__link"
+            onClick={onPickFiles}
+          >
+            Attach individual files
           </button>
         </div>
       </div>
