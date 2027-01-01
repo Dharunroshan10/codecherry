@@ -53,6 +53,8 @@ export interface LiveAnalyzeInput {
   kind: 'github' | 'url' | 'files' | 'folder' | 'snippet';
   repoUrl?: string;
   gitRef?: string;
+  githubToken?: string | null;
+  selectedPaths?: string[];
   url?: string;
   ownershipToken?: string;
   sourceLabel?: string;
@@ -232,7 +234,14 @@ export async function runLiveAnalysisStream(params: {
     const fetched = await fetchPublicGitHubRepoViaApi({
       repoUrl: params.input.repoUrl,
       gitRef: params.input.gitRef,
-      maxFiles: depth === 'fast' ? 40 : 90,
+      githubToken: params.input.githubToken,
+      selectedPaths: params.input.selectedPaths,
+      maxFiles:
+        params.input.selectedPaths && params.input.selectedPaths.length > 0
+          ? Math.min(120, params.input.selectedPaths.length)
+          : depth === 'fast'
+            ? 40
+            : 90,
     });
     repoId = fetched.repoId;
     commitSha = fetched.commitSha;

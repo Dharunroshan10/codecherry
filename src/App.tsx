@@ -6,7 +6,10 @@ import {
   askLiveChat,
   checkEngineHealth,
   clearServerSession,
+  disconnectGitHubAccount,
   dismissFindingApi,
+  fetchConnectedGitHubRepos,
+  fetchGitHubConnectionStatus,
   fetchPersistedAudits,
   fetchWalletSummary,
   mapReportToScanSummary,
@@ -17,6 +20,8 @@ import {
   streamLiveAnalyze,
   trackUserActivity,
   type AuditStreamEvent,
+  type GitHubRepoSummary,
+  type GitHubStatusResponse,
   type WalletApiSummary,
 } from './lib/apiClient';
 import { buildFollowUpReply, buildScanAssistantMessage } from './lib/assistant';
@@ -46,6 +51,7 @@ import {
 } from './components/ChatThread';
 import { Composer, type AttachedPreview } from './components/Composer';
 import { EmptyState } from './components/EmptyState';
+import { GitHubConnectModal } from './components/GitHubConnectModal';
 import { LoginPage } from './components/LoginPage';
 import { RankedReportView } from './components/RankedReportView';
 import { Sidebar } from './components/Sidebar';
@@ -150,12 +156,35 @@ function extractOAuthCallbackError(): string | null {
   return null;
 }
 
+function extractGitHubCallbackParams(): {
+  connected: boolean;
+  error: string | null;
+} {
+  if (typeof window === 'undefined') return { connected: false, error: null };
+  const sp = new URLSearchParams(window.location.search);
+  const ghFlag = sp.get('github');
+  const ghErr = sp.get('github_error');
+  if (ghFlag || ghErr) {
+    sp.delete('github');
+    sp.delete('github_error');
+    const rest = sp.toString();
+    const cleanUrl = `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+    return {
+      connected: ghFlag === 'connected',
+      error: ghErr ? ghErr.replace(/\+/g, ' ') : null,
+    };
+  }
+  return { connected: false, error: null };
+}
+
 export function App() {
   const { theme, toggleTheme } = useTheme();
   const { data: betterAuthSession, isPending: authLoading } = authClient.useSession();
   const authUser = betterAuthSession?.user ?? null;
   const [loginDismissed, setLoginDismissed] = useState(false);
   const [oauthError] = useState<string | null>(extractOAuthCallbackError);
+  const [githubCallback] = useState(extractGitHubCallbackParams);
 
   const [sessions, setSessions] = useState<ScanSession[]>(loadSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -170,6 +199,14 @@ export function App() {
   const [engineOnline, setEngineOnline] = useState(false);
   const [rescanning, setRescanning] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
+  const [githubStatus, setGithubStatus] = useState<GitHubStatusResponse | null>(null);
+  const [githubStatusLoading, setGithubStatusLoading] = useState(false);
+  const [githubRepos, setGithubRepos] = useState<GitHubRepoSummary[]>([]);
+  const [githubReposLoading, setGithubReposLoading] = useState(false);
+  const [githubReposError, setGithubReposError] = useState<string | null>(null);
+  const [githubOAuthError] = useState<string | null>(githubCallback.error);
+  const [githubInitialRepo, setGithubInitialRepo] = useState<GitHubRepoSummary | null>(null);
+  const githubCallbackHandledRef = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
   const [wallet, setWallet] = useState<WalletApiSummary | null>(null);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
@@ -214,8 +251,65 @@ export function App() {
 
   const showLoginScreen = !authUser && !loginDismissed && routeView !== 'pricing';
 
+  async function refreshGitHubReposList() {
+    setGithubReposLoading(true);
+    setGithubReposError(null);
+    try {
+      const data = await fetchConnectedGitHubRepos();
+      setGithubRepos(data.repos);
+      setGithubStatus((prev) =>
+        prev ? { ...prev, connected: true, account: data.account } : prev,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch repositories.';
+      setGithubReposError(msg);
+      if (/expired|not connected/i.test(msg)) {
+        setGithubRepos([]);
+        setGithubStatus((prev) => (prev ? { ...prev, connected: false, account: null } : prev));
+      }
+    } finally {
+      setGithubReposLoading(false);
+    }
+  }
+
+  async function refreshGitHubConnectionState(openPickerIfConnected = false) {
+    setGithubStatusLoading(true);
+    try {
+      const statusRes = await fetchGitHubConnectionStatus();
+      setGithubStatus(statusRes);
+      if (statusRes?.connected) {
+        await refreshGitHubReposList();
+        if (openPickerIfConnected) {
+          setGithubInitialRepo(null);
+          setActiveModal('repo');
+        }
+      } else {
+        setGithubRepos([]);
+        if (openPickerIfConnected) {
+          setActiveModal('repo');
+        }
+      }
+    } finally {
+      setGithubStatusLoading(false);
+    }
+  }
+
+  async function handleDisconnectGitHub() {
+    await disconnectGitHubAccount();
+    setGithubRepos([]);
+    setGithubReposError(null);
+    setGithubInitialRepo(null);
+    setGithubStatus((prev) => (prev ? { ...prev, connected: false, account: null } : null));
+  }
+
   useEffect(() => {
     if (showLoginScreen) return;
+    const shouldAutoOpen =
+      !githubCallbackHandledRef.current && (githubCallback.connected || Boolean(githubCallback.error));
+    if (shouldAutoOpen) {
+      githubCallbackHandledRef.current = true;
+    }
+    void refreshGitHubConnectionState(shouldAutoOpen);
     void fetchWalletSummary().then((w) => {
       if (w) setWallet(w);
     });
@@ -621,18 +715,27 @@ export function App() {
     const gitRef = typeof payload === 'string' ? undefined : payload.gitRef;
     const baseSha = typeof payload === 'string' ? undefined : payload.baseSha;
     const stagingUrl = typeof payload === 'string' ? undefined : payload.stagingUrl;
+    const selectedPaths = typeof payload === 'string' ? undefined : payload.selectedPaths;
 
     const parsed = parseGitHubUrl(repoUrl);
     if (!parsed) return;
 
-    const label = `${parsed.owner}/${parsed.repo}`;
+    const label =
+      (typeof payload !== 'string' && payload.sourceLabel) || `${parsed.owner}/${parsed.repo}`;
+    const hasSelectiveFiles = Boolean(selectedPaths && selectedPaths.length > 0);
     const sessionId = `session-${Date.now()}`;
     const userMsg: ChatMessage = {
       id: `m-u-${Date.now()}`,
       role: 'user',
       createdAt: new Date().toISOString(),
-      content: `Scan repository ${repoUrl}${baseSha ? ` (diff from ${baseSha})` : ''}${stagingUrl ? ` + staging ${stagingUrl}` : ''}.`,
-      attachment: { kind: 'github', label },
+      content: hasSelectiveFiles
+        ? `Import and scan ${selectedPaths!.length} selected file${selectedPaths!.length === 1 ? '' : 's'} from ${label}${gitRef ? ` (${gitRef})` : ''}.`
+        : `Scan repository ${repoUrl}${gitRef ? ` (${gitRef})` : ''}${baseSha ? ` (diff from ${baseSha})` : ''}${stagingUrl ? ` + staging ${stagingUrl}` : ''}.`,
+      attachment: {
+        kind: 'github',
+        label,
+        detail: hasSelectiveFiles ? `${selectedPaths!.length} selected files` : gitRef,
+      },
     };
 
     upsertSession({
@@ -655,6 +758,7 @@ export function App() {
             kind: 'github',
             repoUrl,
             gitRef,
+            selectedPaths: hasSelectiveFiles ? selectedPaths : undefined,
             depth,
             sourceLabel: label,
           },
@@ -1278,6 +1382,8 @@ export function App() {
         isSubscribed={Boolean(
           wallet && (wallet.plan === 'pro_monthly' || wallet.subscriptionStatus === 'active'),
         )}
+        githubStatus={githubStatus}
+        githubRepos={githubRepos}
         onCollapse={() => setSidebarCollapsed(true)}
         onNewScan={handleNewScan}
         onSelectSession={(id) => {
@@ -1287,6 +1393,16 @@ export function App() {
         onDeleteSession={(id) => {
           setSessions((prev) => prev.filter((s) => s.id !== id));
           if (activeSessionId === id) setActiveSessionId(null);
+        }}
+        onConnectGitHub={() => {
+          setGithubInitialRepo(null);
+          setActiveModal('repo');
+          void refreshGitHubConnectionState(false);
+        }}
+        onSelectGitHubRepo={(repo) => {
+          setGithubInitialRepo(repo);
+          setActiveModal('repo');
+          if (window.innerWidth < 820) setSidebarCollapsed(true);
         }}
         onAuditWorkspace={() => void handleAuditWorkspace()}
         onOpenRules={() => setActiveModal('rules')}
@@ -1371,9 +1487,15 @@ export function App() {
             }}
             onPickFolder={pickFolder}
             onPickFiles={pickFiles}
-            onOpenRepoModal={() => setActiveModal('repo')}
+            onOpenRepoModal={() => {
+              setGithubInitialRepo(null);
+              setActiveModal('repo');
+            }}
             onOpenUrlModal={() => setActiveModal('url')}
             onAuditWorkspace={() => void handleAuditWorkspace()}
+            githubConnected={Boolean(githubStatus?.connected)}
+            githubLogin={githubStatus?.account?.login ?? null}
+            githubRepoCount={githubRepos.length}
             busy={status !== null || uploadProgress !== null}
             uploadState={uploadProgress}
           />
@@ -1453,10 +1575,27 @@ export function App() {
         )}
       </main>
 
+      <GitHubConnectModal
+        open={activeModal === 'repo'}
+        onClose={() => {
+          setActiveModal(null);
+          setGithubInitialRepo(null);
+        }}
+        status={githubStatus}
+        statusLoading={githubStatusLoading}
+        repos={githubRepos}
+        reposLoading={githubReposLoading}
+        reposError={githubReposError}
+        oauthError={githubOAuthError}
+        initialRepo={githubInitialRepo}
+        onRefreshRepos={() => void refreshGitHubReposList()}
+        onDisconnect={handleDisconnectGitHub}
+        onStartScan={(payload) => void runGitHubScan(payload)}
+      />
+
       <WorkspaceModals
         active={activeModal}
         onClose={() => setActiveModal(null)}
-        onSubmitRepo={(payload) => void runGitHubScan(payload)}
         onSubmitUrl={(payload) => void runUrlScan(payload)}
         historyCount={sessions.length}
         onClearHistory={() => {

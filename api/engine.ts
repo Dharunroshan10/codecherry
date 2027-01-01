@@ -4,6 +4,16 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { getBetterAuthInstance, isBetterAuthDbReady } from '../server/auth.ts';
 import { answerGroundedChatFromReport } from '../server/chat/groundedChat.ts';
+import {
+  beginGitHubOAuthRedirect,
+  clearGitHubConnection,
+  completeGitHubOAuthCallback,
+  fetchConnectedRepoTree,
+  getGitHubOAuthCallbackUrl,
+  getGitHubOAuthClientConfig,
+  getUserGitHubConnection,
+  listConnectedGitHubRepos,
+} from '../server/github/githubOAuth.ts';
 import { runLiveAnalysisStream } from '../server/pipeline/liveAnalyzer.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
 import { renderTrustBadgeSvg } from '../server/security/trustCertificate.ts';
@@ -29,6 +39,7 @@ const AnalyzeBodySchema = z.object({
   kind: z.enum(['github', 'url', 'files', 'folder', 'snippet']),
   repoUrl: z.string().max(400).optional(),
   gitRef: z.string().max(120).optional(),
+  selectedPaths: z.array(z.string().min(1).max(300)).max(200).optional(),
   url: z.string().max(500).optional(),
   ownershipToken: z.string().max(128).optional(),
   sourceLabel: z.string().max(180).optional(),
@@ -212,6 +223,92 @@ export default async function handler(
       return;
     }
 
+    // 1b. GitHub OAuth & Repository Explorer Routes (`/api/github/*`)
+    if (pathname === '/api/github/status' && method === 'GET') {
+      const { userId } = await resolveUserIdentity(req, res);
+      const cfg = getGitHubOAuthClientConfig();
+      const conn = await getUserGitHubConnection(req, userId);
+      sendJson(res, 200, {
+        configured: cfg.configured,
+        connected: Boolean(conn),
+        account: conn?.account ?? null,
+        callbackUrl: getGitHubOAuthCallbackUrl(req),
+        appInstallUrl: cfg.appSlug
+          ? `https://github.com/apps/${encodeURIComponent(cfg.appSlug)}/installations/new`
+          : null,
+      });
+      return;
+    }
+
+    if (pathname === '/api/github/connect' && method === 'GET') {
+      await resolveUserIdentity(req, res);
+      beginGitHubOAuthRedirect(req, res);
+      return;
+    }
+
+    if (pathname === '/api/github/callback' && method === 'GET') {
+      const { userId } = await resolveUserIdentity(req, res);
+      const qsIndex = rawUrl.indexOf('?');
+      const sp = new URLSearchParams(qsIndex >= 0 ? rawUrl.slice(qsIndex + 1) : '');
+      await completeGitHubOAuthCallback({
+        req,
+        res,
+        userId,
+        code: sp.get('code'),
+        state: sp.get('state'),
+        oauthError: sp.get('error_description') || sp.get('error'),
+      });
+      return;
+    }
+
+    if (pathname === '/api/github/disconnect' && method === 'POST') {
+      const { userId } = await resolveUserIdentity(req, res);
+      await clearGitHubConnection(res, userId);
+      sendJson(res, 200, { ok: true, connected: false });
+      return;
+    }
+
+    if (pathname === '/api/github/repos' && method === 'GET') {
+      const { userId } = await resolveUserIdentity(req, res);
+      const conn = await getUserGitHubConnection(req, userId);
+      if (!conn) {
+        sendJson(res, 401, { error: 'GitHub account is not connected.' });
+        return;
+      }
+      try {
+        const repos = await listConnectedGitHubRepos(conn.token);
+        sendJson(res, 200, { account: conn.account, repos });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'GITHUB_TOKEN_EXPIRED') {
+          await clearGitHubConnection(res, userId);
+          sendJson(res, 401, { error: 'GitHub authorization expired. Please reconnect GitHub.' });
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
+    const ghTreeMatch = pathname.match(/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/tree$/);
+    if (ghTreeMatch && method === 'GET') {
+      const { userId } = await resolveUserIdentity(req, res);
+      const conn = await getUserGitHubConnection(req, userId);
+      if (!conn) {
+        sendJson(res, 401, { error: 'GitHub account is not connected.' });
+        return;
+      }
+      const qsIndex = rawUrl.indexOf('?');
+      const sp = new URLSearchParams(qsIndex >= 0 ? rawUrl.slice(qsIndex + 1) : '');
+      const tree = await fetchConnectedRepoTree({
+        token: conn.token,
+        owner: decodeURIComponent(ghTreeMatch[1]),
+        repo: decodeURIComponent(ghTreeMatch[2]),
+        branch: sp.get('branch') || undefined,
+      });
+      sendJson(res, 200, tree);
+      return;
+    }
+
     // 2. List persisted audits for current user
     if (method === 'GET' && pathname === '/api/audits') {
       const { userId } = await resolveUserIdentity(req, res);
@@ -302,10 +399,15 @@ export default async function handler(
       }, 12_000);
 
       try {
+        const ghConn =
+          parsed.data.kind === 'github' ? await getUserGitHubConnection(req, userId) : null;
         const result = await runLiveAnalysisStream({
           auditId,
           userId,
-          input: parsed.data,
+          input: {
+            ...parsed.data,
+            githubToken: ghConn?.token ?? null,
+          },
           emit: (ev) => writeEvent(ev as Record<string, unknown>),
         });
         void recordUserActivity({

@@ -2,6 +2,9 @@ import {
   BookOpen,
   CreditCard,
   FileSearch,
+  GitBranch,
+  Globe,
+  Lock,
   LogIn,
   LogOut,
   PanelLeftClose,
@@ -9,6 +12,7 @@ import {
   Settings,
   Trash2,
 } from 'lucide-react';
+import type { GitHubRepoSummary, GitHubStatusResponse } from '../lib/apiClient';
 import type { ScanSession } from '../types/audit';
 import { BrandMark } from './BrandMark';
 
@@ -26,10 +30,14 @@ interface SidebarProps {
   collapsed: boolean;
   userAccount?: SidebarUserAccount | null;
   isSubscribed?: boolean;
+  githubStatus?: GitHubStatusResponse | null;
+  githubRepos?: GitHubRepoSummary[];
   onCollapse: () => void;
   onNewScan: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  onConnectGitHub: () => void;
+  onSelectGitHubRepo?: (repo: GitHubRepoSummary) => void;
   onAuditWorkspace: () => void;
   onOpenRules: () => void;
   onOpenPricing?: () => void;
@@ -50,10 +58,14 @@ export function Sidebar({
   collapsed,
   userAccount = null,
   isSubscribed = false,
+  githubStatus = null,
+  githubRepos = [],
   onCollapse,
   onNewScan,
   onSelectSession,
   onDeleteSession,
+  onConnectGitHub,
+  onSelectGitHubRepo,
   onAuditWorkspace,
   onOpenRules,
   onOpenPricing,
@@ -95,7 +107,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className="sidebar__new-wrap">
+        <div className="sidebar__new-wrap sidebar__new-stack">
           <button
             type="button"
             className="sidebar__new-btn"
@@ -103,6 +115,26 @@ export function Sidebar({
           >
             <Plus size={15} strokeWidth={2} aria-hidden="true" />
             <span>New audit</span>
+          </button>
+          <button
+            type="button"
+            className={`sidebar__gh-btn ${githubStatus?.connected ? 'sidebar__gh-btn--connected' : ''}`}
+            onClick={onConnectGitHub}
+          >
+            <span className="sidebar__gh-btn-left">
+              <GitBranch size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                {githubStatus?.connected
+                  ? `@${githubStatus.account?.login || 'GitHub'}`
+                  : 'Connect GitHub'}
+              </span>
+            </span>
+            {githubStatus?.connected && (
+              <span className="sidebar__gh-status">
+                <span className="sidebar__gh-dot" aria-hidden="true" />
+                <span>{githubRepos.length}</span>
+              </span>
+            )}
           </button>
         </div>
 
@@ -136,6 +168,44 @@ export function Sidebar({
         </nav>
 
         <div className="sidebar__section">
+          {githubStatus?.connected && githubRepos.length > 0 && (
+            <div className="sidebar__repos-block">
+              <div className="sidebar__section-head">
+                <p className="sidebar__section-label">Repositories</p>
+                <button
+                  type="button"
+                  className="sidebar__section-action"
+                  onClick={onConnectGitHub}
+                >
+                  All ({githubRepos.length})
+                </button>
+              </div>
+              <ul className="sidebar__sessions sidebar__repos-list">
+                {githubRepos.slice(0, 6).map((repo) => (
+                  <li key={repo.id} className="sidebar__session-row">
+                    <button
+                      type="button"
+                      className="sidebar__session-btn sidebar__repo-btn"
+                      onClick={() =>
+                        onSelectGitHubRepo ? onSelectGitHubRepo(repo) : onConnectGitHub()
+                      }
+                      title={`${repo.fullName} — click to import full repo or pick files`}
+                    >
+                      <span className="sidebar__repo-item-left">
+                        {repo.private ? (
+                          <Lock size={12} strokeWidth={1.7} aria-hidden="true" />
+                        ) : (
+                          <Globe size={12} strokeWidth={1.7} aria-hidden="true" />
+                        )}
+                        <span className="sidebar__session-title">{repo.name}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <p className="sidebar__section-label">Recent audits</p>
           {sessions.length === 0 ? (
             <p className="sidebar__empty">

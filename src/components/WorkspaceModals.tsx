@@ -9,6 +9,8 @@ export interface RepoSubmitPayload {
   gitRef?: string;
   baseSha?: string;
   stagingUrl?: string;
+  selectedPaths?: string[];
+  sourceLabel?: string;
 }
 
 export interface UrlSubmitPayload {
@@ -20,7 +22,6 @@ export interface UrlSubmitPayload {
 interface WorkspaceModalsProps {
   active: ModalKind;
   onClose: () => void;
-  onSubmitRepo: (payload: RepoSubmitPayload) => void;
   onSubmitUrl: (payload: UrlSubmitPayload) => void;
   historyCount: number;
   onClearHistory: () => void;
@@ -29,15 +30,10 @@ interface WorkspaceModalsProps {
 export function WorkspaceModals({
   active,
   onClose,
-  onSubmitRepo,
   onSubmitUrl,
   historyCount,
   onClearHistory,
 }: WorkspaceModalsProps) {
-  const [repoInput, setRepoInput] = useState('');
-  const [gitRef, setGitRef] = useState('');
-  const [baseSha, setBaseSha] = useState('');
-  const [stagingUrl, setStagingUrl] = useState('');
   const [webUrl, setWebUrl] = useState('');
   const [optionalCode, setOptionalCode] = useState('');
   const [ownershipToken, setOwnershipToken] = useState('');
@@ -53,26 +49,7 @@ export function WorkspaceModals({
     return () => window.removeEventListener('keydown', onKey);
   }, [active, onClose]);
 
-  if (!active) return null;
-
-  function handleRepoSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!repoInput.trim().includes('github.com/')) {
-      setError('Enter a public GitHub repo URL (e.g. https://github.com/owner/repo).');
-      return;
-    }
-    onSubmitRepo({
-      repoUrl: repoInput.trim(),
-      gitRef: gitRef.trim() || undefined,
-      baseSha: baseSha.trim() || undefined,
-      stagingUrl: stagingUrl.trim() || undefined,
-    });
-    setRepoInput('');
-    setGitRef('');
-    setBaseSha('');
-    setStagingUrl('');
-    onClose();
-  }
+  if (!active || active === 'repo') return null;
 
   function handleUrlSubmit(e: FormEvent) {
     e.preventDefault();
@@ -106,7 +83,6 @@ export function WorkspaceModals({
       >
         <div className="modal-head">
           <h2>
-            {active === 'repo' && 'Connect GitHub Repository'}
             {active === 'url' && 'Scan a Web Link'}
             {active === 'rules' && `Active Security Rules (${SECURITY_RULES_CATALOG.length})`}
             {active === 'settings' && 'Workspace Settings'}
@@ -120,81 +96,6 @@ export function WorkspaceModals({
             <X size={16} strokeWidth={1.7} aria-hidden="true" />
           </button>
         </div>
-
-        {active === 'repo' && (
-          <form className="modal-body" onSubmit={handleRepoSubmit}>
-            <p className="modal-desc">
-              Paste any public GitHub repository URL. CodeCherry reads the file tree directly from GitHub and scans up to 35 priority files (SQL migrations, auth, webhooks, and source code) locally in your browser. Private repo? Use <strong>Choose folder</strong> instead — zero sign-in needed.
-            </p>
-            <div>
-              <label htmlFor="repo-url-input" className="field-label">
-                GitHub repository URL
-              </label>
-              <input
-                id="repo-url-input"
-                type="url"
-                className="field-input"
-                autoFocus
-                value={repoInput}
-                onChange={(e) => {
-                  setRepoInput(e.target.value);
-                  setError(null);
-                }}
-                placeholder="https://github.com/owner/repo"
-              />
-            </div>
-            <div className="modal-grid-2">
-              <div>
-                <label htmlFor="repo-ref-input" className="field-label">
-                  Branch / PR ref (optional)
-                </label>
-                <input
-                  id="repo-ref-input"
-                  type="text"
-                  className="field-input"
-                  value={gitRef}
-                  onChange={(e) => setGitRef(e.target.value)}
-                  placeholder="main"
-                />
-              </div>
-              <div>
-                <label htmlFor="repo-base-sha" className="field-label">
-                  Base SHA for Diff mode (optional)
-                </label>
-                <input
-                  id="repo-base-sha"
-                  type="text"
-                  className="field-input"
-                  value={baseSha}
-                  onChange={(e) => setBaseSha(e.target.value)}
-                  placeholder="e.g. a1b2c3d"
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="repo-staging-url" className="field-label">
-                Staging URL for static-vs-live correlation (optional)
-              </label>
-              <input
-                id="repo-staging-url"
-                type="url"
-                className="field-input"
-                value={stagingUrl}
-                onChange={(e) => setStagingUrl(e.target.value)}
-                placeholder="https://staging.myapp.com"
-              />
-            </div>
-            {error && <p className="modal-error">{error}</p>}
-            <div className="modal-actions">
-              <button type="button" className="btn-secondary" onClick={onClose}>
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary">
-                Scan repo
-              </button>
-            </div>
-          </form>
-        )}
 
         {active === 'url' && (
           <form className="modal-body" onSubmit={handleUrlSubmit}>

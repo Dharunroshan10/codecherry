@@ -18,6 +18,7 @@
     { "source": "/api/activity", "destination": "/api/engine" },
     { "source": "/api/audits", "destination": "/api/engine" },
     { "source": "/api/audits/:path*", "destination": "/api/engine" },
+    { "source": "/api/github/:path*", "destination": "/api/engine" },
     { "source": "/api/certificates/:path*", "destination": "/api/engine" },
     { "source": "/api/billing/:path*", "destination": "/api/billing" },
     { "source": "/api/webhooks/razorpay", "destination": "/api/billing" },

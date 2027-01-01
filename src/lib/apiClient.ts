@@ -445,6 +445,7 @@ export interface LiveAnalyzeRequest {
   kind: 'github' | 'url' | 'files' | 'folder' | 'snippet';
   repoUrl?: string;
   gitRef?: string;
+  selectedPaths?: string[];
   url?: string;
   ownershipToken?: string;
   sourceLabel?: string;
@@ -765,6 +766,102 @@ export async function trackUserActivity(params: {
   } catch {
     // Non-blocking telemetry
   }
+}
+
+export interface GitHubConnectedAccountInfo {
+  githubUserId: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  scope: string;
+  connectedAt: string;
+}
+
+export interface GitHubStatusResponse {
+  configured: boolean;
+  connected: boolean;
+  account: GitHubConnectedAccountInfo | null;
+  callbackUrl: string;
+  appInstallUrl: string | null;
+}
+
+export interface GitHubRepoSummary {
+  id: number;
+  name: string;
+  fullName: string;
+  owner: string;
+  private: boolean;
+  defaultBranch: string;
+  language: string | null;
+  description: string | null;
+  updatedAt: string;
+  htmlUrl: string;
+}
+
+export interface GitHubRepoTreeFile {
+  path: string;
+  folder: string;
+  size: number;
+}
+
+export interface GitHubRepoTreeResponse {
+  owner: string;
+  repo: string;
+  branch: string;
+  commitSha: string;
+  truncated: boolean;
+  files: GitHubRepoTreeFile[];
+}
+
+export async function fetchGitHubConnectionStatus(): Promise<GitHubStatusResponse | null> {
+  try {
+    const res = await apiFetch('/api/github/status');
+    if (!res.ok) return null;
+    return (await res.json()) as GitHubStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function disconnectGitHubAccount(): Promise<boolean> {
+  try {
+    const res = await apiFetch('/api/github/disconnect', { method: 'POST' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchConnectedGitHubRepos(): Promise<{
+  account: GitHubConnectedAccountInfo;
+  repos: GitHubRepoSummary[];
+}> {
+  const res = await apiFetch('/api/github/repos');
+  const data = (await res.json().catch(() => ({}))) as {
+    account?: GitHubConnectedAccountInfo;
+    repos?: GitHubRepoSummary[];
+    error?: string;
+  };
+  if (!res.ok || !data.repos || !data.account) {
+    throw new Error(data.error || `Unable to load GitHub repositories (HTTP ${res.status}).`);
+  }
+  return { account: data.account, repos: data.repos };
+}
+
+export async function fetchConnectedGitHubRepoTree(params: {
+  owner: string;
+  repo: string;
+  branch?: string;
+}): Promise<GitHubRepoTreeResponse> {
+  const qs = params.branch ? `?branch=${encodeURIComponent(params.branch)}` : '';
+  const res = await apiFetch(
+    `/api/github/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}/tree${qs}`,
+  );
+  const data = (await res.json().catch(() => ({}))) as GitHubRepoTreeResponse & { error?: string };
+  if (!res.ok || !Array.isArray(data.files)) {
+    throw new Error(data.error || `Unable to load repository files (HTTP ${res.status}).`);
+  }
+  return data;
 }
 
 export async function askGroundedChat(

@@ -17,6 +17,9 @@ interface EmptyStateProps {
   onOpenRepoModal: () => void;
   onOpenUrlModal: () => void;
   onAuditWorkspace: () => void;
+  githubConnected?: boolean;
+  githubLogin?: string | null;
+  githubRepoCount?: number;
   busy: boolean;
   uploadState?: UploadProgress | null;
 }
@@ -34,6 +37,9 @@ export function EmptyState({
   onOpenRepoModal,
   onOpenUrlModal,
   onAuditWorkspace,
+  githubConnected = false,
+  githubLogin = null,
+  githubRepoCount = 0,
   busy,
   uploadState = null,
 }: EmptyStateProps) {
@@ -90,8 +96,14 @@ export function EmptyState({
               <GitBranch size={15} strokeWidth={1.7} />
             </span>
             <span className="source-card__text">
-              <span className="source-card__title">Connect repo</span>
-              <span className="source-card__desc">Public GitHub URL or PR diff</span>
+              <span className="source-card__title">
+                {githubConnected ? 'Browse GitHub' : 'Connect GitHub'}
+              </span>
+              <span className="source-card__desc">
+                {githubConnected
+                  ? `@${githubLogin || 'connected'} · ${githubRepoCount} repo${githubRepoCount === 1 ? '' : 's'} ready`
+                  : 'Authorize & pick repos or files'}
+              </span>
             </span>
           </button>
 

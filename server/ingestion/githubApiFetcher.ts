@@ -146,12 +146,12 @@ function filePriorityScore(p: string): number {
   return score;
 }
 
-function buildGitHubHeaders(): Record<string, string> {
+function buildGitHubHeaders(explicitToken?: string | null): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'CodeCherry-Security-Auditor/1.0',
+    'User-Agent': 'CodeCherry-Security-Auditor/2.0',
   };
-  const token = process.env.GITHUB_TOKEN?.trim();
+  const token = explicitToken?.trim() || process.env.GITHUB_TOKEN?.trim();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -159,13 +159,15 @@ function buildGitHubHeaders(): Record<string, string> {
 }
 
 /**
- * Fetches a public GitHub repository's file tree and highest-signal source files
- * purely via GitHub REST API + raw.githubusercontent.com (no local `git` binary needed).
+ * Fetches a public or OAuth-authorized private GitHub repository's file tree and
+ * highest-signal (or user-selected) source files via GitHub REST API.
  * Safe for Vercel Serverless Functions and SSRF-protected via `safeFetch`.
  */
 export async function fetchPublicGitHubRepoViaApi(params: {
   repoUrl: string;
   gitRef?: string;
+  githubToken?: string | null;
+  selectedPaths?: string[];
   maxFiles?: number;
   maxTotalBytes?: number;
 }): Promise<GitHubApiFetchResult> {
@@ -178,19 +180,23 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const maxTotalBytes = params.maxTotalBytes ?? 2_200_000;
   const maxSingleFileBytes = 250_000;
 
+  const authHeaders = buildGitHubHeaders(params.githubToken);
+  const hasAuthToken = Boolean(params.githubToken?.trim() || process.env.GITHUB_TOKEN?.trim());
   const repoApiUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
   await assertSafeExternalUrl(repoApiUrl);
   const { response: repoRes } = await safeFetch(
     repoApiUrl,
-    { headers: buildGitHubHeaders() },
+    { headers: authHeaders },
     { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: 1_000_000 },
   );
 
   if (repoRes.status === 404) {
-    throw new Error(`Repository ${parsed.owner}/${parsed.repo} not found or is private.`);
+    throw new Error(
+      `Repository ${parsed.owner}/${parsed.repo} not found or requires GitHub authorization.`,
+    );
   }
   if (repoRes.status === 403 || repoRes.status === 429) {
-    throw new Error('GitHub API rate limit reached. Try again shortly or upload your project folder.');
+    throw new Error('GitHub API rate limit reached. Connect your GitHub account for 5,000 req/hr quota.');
   }
   if (!repoRes.ok) {
     throw new Error(`GitHub API returned HTTP ${repoRes.status} for ${parsed.owner}/${parsed.repo}.`);
@@ -199,13 +205,14 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const repoMeta = (await repoRes.json()) as {
     default_branch?: string;
     full_name?: string;
+    private?: boolean;
   };
   const branch = params.gitRef?.trim() || parsed.ref || repoMeta.default_branch || 'main';
 
   const treeApiUrl = `${repoApiUrl}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
   const { response: treeRes } = await safeFetch(
     treeApiUrl,
-    { headers: buildGitHubHeaders() },
+    { headers: authHeaders },
     { timeoutMs: 9000, maxRedirects: 2, maxBodyBytes: 4_500_000 },
   );
 
@@ -233,6 +240,11 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const fileTree: string[] = [];
   const candidates: Array<{ path: string; size: number; priority: number }> = [];
 
+  const selectedSet =
+    params.selectedPaths && params.selectedPaths.length > 0
+      ? new Set(params.selectedPaths.map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '')))
+      : null;
+
   for (const item of rawEntries) {
     if (item.type !== 'blob' || !item.path) continue;
     const rel = item.path.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -257,8 +269,11 @@ export async function fetchPublicGitHubRepoViaApi(params: {
       skipped.minified++;
       continue;
     }
-    if (!isScannableCodePath(rel)) {
+    if (!selectedSet && !isScannableCodePath(rel)) {
       skipped.gitignore++;
+      continue;
+    }
+    if (selectedSet && !selectedSet.has(rel)) {
       continue;
     }
     const size = item.size ?? 0;
@@ -284,6 +299,7 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const files: CollectedFile[] = [];
   const manifests: ManifestFile[] = [];
   let totalBytes = 0;
+  const useApiRawFetch = Boolean(hasAuthToken || repoMeta.private);
 
   const CONCURRENCY = 8;
   for (let i = 0; i < selected.length; i += CONCURRENCY) {
@@ -298,12 +314,20 @@ export async function fetchPublicGitHubRepoViaApi(params: {
           .split('/')
           .map((seg) => encodeURIComponent(seg))
           .join('/');
-        const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+        const fetchUrl = useApiRawFetch
+          ? `${repoApiUrl}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`
+          : `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+        const fetchHeaders: Record<string, string> = useApiRawFetch
+          ? {
+              ...authHeaders,
+              Accept: 'application/vnd.github.raw+json',
+            }
+          : { 'User-Agent': 'CodeCherry-Security-Auditor/2.0' };
         try {
           const { response } = await safeFetch(
-            rawUrl,
-            { headers: { 'User-Agent': 'CodeCherry-Security-Auditor/1.0' } },
-            { timeoutMs: 7000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
+            fetchUrl,
+            { headers: fetchHeaders },
+            { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
           );
           if (!response.ok) return null;
           const content = await response.text();

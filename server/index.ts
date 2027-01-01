@@ -33,6 +33,16 @@ import {
   loadGithubAppConfig,
   type GithubAppConfig,
 } from './github/githubApp.ts';
+import {
+  beginGitHubOAuthRedirect,
+  clearGitHubConnection,
+  completeGitHubOAuthCallback,
+  fetchConnectedRepoTree,
+  getGitHubOAuthCallbackUrl,
+  getGitHubOAuthClientConfig,
+  getUserGitHubConnection,
+  listConnectedGitHubRepos,
+} from './github/githubOAuth.ts';
 import { GithubStore } from './github/githubStore.ts';
 import { executePrAuditJob } from './github/prWorker.ts';
 import { createGithubWebhookHandler } from './github/webhookHandler.ts';
@@ -463,6 +473,7 @@ export function createApp(options?: {
     url: z.string().max(500).optional(),
     ownershipToken: z.string().max(128).optional(),
     sourceLabel: z.string().max(180).optional(),
+    selectedPaths: z.array(z.string().min(1).max(300)).max(200).optional(),
     depth: z.enum(['fast', 'quick', 'deep']).default('deep'),
     targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
     fileTree: z.array(z.string().max(300)).max(400).optional(),
@@ -524,11 +535,14 @@ export function createApp(options?: {
         ...clientMeta,
       });
 
+      const ghConn =
+        parsed.data.kind === 'github' ? await getUserGitHubConnection(req, userId) : null;
       const result = await runLiveAnalysisStream({
         auditId,
         userId,
         input: {
           ...parsed.data,
+          githubToken: ghConn?.token ?? null,
           allowLoopbackForTest: options?.allowLoopbackForTest,
         },
         emit: (ev) => emit(ev as Record<string, unknown>),
@@ -559,6 +573,90 @@ export function createApp(options?: {
       if (!res.writableEnded) res.end();
     }
   });
+
+  // ---- GitHub OAuth & Repository Explorer Routes (`/api/github/*`) ----
+  app.get('/api/github/status', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    const cfg = getGitHubOAuthClientConfig();
+    const conn = await getUserGitHubConnection(req, userId);
+    res.json({
+      configured: cfg.configured,
+      connected: Boolean(conn),
+      account: conn?.account ?? null,
+      callbackUrl: getGitHubOAuthCallbackUrl(req),
+      appInstallUrl: cfg.appSlug
+        ? `https://github.com/apps/${encodeURIComponent(cfg.appSlug)}/installations/new`
+        : null,
+    });
+  });
+
+  app.get('/api/github/connect', requireAuthMiddleware, (req: Request, res: Response) => {
+    beginGitHubOAuthRedirect(req, res);
+  });
+
+  app.get('/api/github/callback', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    await completeGitHubOAuthCallback({
+      req,
+      res,
+      userId,
+      code: typeof req.query.code === 'string' ? req.query.code : null,
+      state: typeof req.query.state === 'string' ? req.query.state : null,
+      oauthError:
+        (typeof req.query.error_description === 'string' && req.query.error_description) ||
+        (typeof req.query.error === 'string' ? req.query.error : null),
+    });
+  });
+
+  app.post('/api/github/disconnect', requireAuthMiddleware, async (req: Request, res: Response) => {
+    const userId = getRequestUser(req).id;
+    await clearGitHubConnection(res, userId);
+    res.json({ ok: true, connected: false });
+  });
+
+  app.get('/api/github/repos', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    const userId = getRequestUser(req).id;
+    const conn = await getUserGitHubConnection(req, userId);
+    if (!conn) {
+      res.status(401).json({ error: 'GitHub account is not connected.' });
+      return;
+    }
+    try {
+      const repos = await listConnectedGitHubRepos(conn.token);
+      res.json({ account: conn.account, repos });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'GITHUB_TOKEN_EXPIRED') {
+        await clearGitHubConnection(res, userId);
+        res.status(401).json({ error: 'GitHub authorization expired. Please reconnect GitHub.' });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  app.get(
+    '/api/github/repos/:owner/:repo/tree',
+    requireAuthMiddleware,
+    async (req: Request, res: Response, next) => {
+      const userId = getRequestUser(req).id;
+      const conn = await getUserGitHubConnection(req, userId);
+      if (!conn) {
+        res.status(401).json({ error: 'GitHub account is not connected.' });
+        return;
+      }
+      try {
+        const tree = await fetchConnectedRepoTree({
+          token: conn.token,
+          owner: String(req.params.owner),
+          repo: String(req.params.repo),
+          branch: typeof req.query.branch === 'string' ? req.query.branch : undefined,
+        });
+        res.json(tree);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   app.post('/api/chat', requireAuthMiddleware, async (req: Request, res: Response) => {
     const userId = getRequestUser(req).id;
