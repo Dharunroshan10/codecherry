@@ -569,6 +569,16 @@ export function createApp(options?: {
     }
 
     const auditId = typeof req.body?.auditId === 'string' ? req.body.auditId.trim() : '';
+    const history = Array.isArray(req.body?.history)
+      ? (req.body.history as Array<{ role?: string; content?: string }>)
+          .filter(
+            (m): m is { role: 'user' | 'assistant'; content: string } =>
+              (m?.role === 'user' || m?.role === 'assistant') &&
+              typeof m?.content === 'string' &&
+              m.content.trim().length > 0,
+          )
+          .slice(-14)
+      : undefined;
     let report: AuditReport | null = null;
     let chunks: Awaited<ReturnType<typeof getServerlessAuditForUser>> extends infer T
       ? T extends { chunks: infer C }
@@ -584,7 +594,7 @@ export function createApp(options?: {
       } else {
         const sqliteReport = db.getReportForUser(auditId, userId);
         if (sqliteReport) {
-          const reply = await answerGroundedQuestion({ db, auditId, question });
+          const reply = await answerGroundedQuestion({ db, auditId, question, history });
           res.json(reply);
           return;
         }
@@ -601,6 +611,7 @@ export function createApp(options?: {
         report,
         chunks,
         question,
+        history,
         userId: reqUser.id,
         idempotencyKey: req.header('idempotency-key') || undefined,
       });

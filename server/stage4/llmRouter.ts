@@ -12,22 +12,42 @@ export interface LlmProviderConfig {
   baseUrl: string | null;
 }
 
+const DEPRECATED_GOOGLE_MODELS = new Set([
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+  'gemini-2.5-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+]);
+
+function normalizeGoogleModel(raw: string | undefined | null, fallback: string): string {
+  const cleaned = (raw ?? '').trim().replace(/^models\//i, '');
+  if (!cleaned || DEPRECATED_GOOGLE_MODELS.has(cleaned.toLowerCase())) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 export function buildGoogleProviderConfig(apiKey: string): LlmProviderConfig {
-  const useVertex = process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true';
+  const useVertex =
+    process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true' || apiKey.trim().startsWith('AQ.');
   return {
     provider: useVertex ? 'vertex_express' : 'gemini',
-    fastModel:
-      process.env.GOOGLE_FAST_MODEL?.trim() ||
-      process.env.AUDIT_FAST_MODEL?.trim() ||
-      'gemini-flash-lite-latest',
-    reasoningModel:
-      process.env.GOOGLE_REASONING_MODEL?.trim() ||
-      process.env.AUDIT_REASONING_MODEL?.trim() ||
+    fastModel: normalizeGoogleModel(
+      process.env.GOOGLE_FAST_MODEL || process.env.AUDIT_FAST_MODEL,
+      'gemini-3.5-flash-lite',
+    ),
+    reasoningModel: normalizeGoogleModel(
+      process.env.GOOGLE_REASONING_MODEL || process.env.AUDIT_REASONING_MODEL,
       'gemini-2.5-flash',
-    judgeModel:
-      process.env.GOOGLE_JUDGE_MODEL?.trim() ||
-      process.env.AUDIT_JUDGE_MODEL?.trim() ||
+    ),
+    judgeModel: normalizeGoogleModel(
+      process.env.GOOGLE_JUDGE_MODEL || process.env.AUDIT_JUDGE_MODEL,
       'gemini-2.5-flash',
+    ),
     apiKey,
     baseUrl: useVertex
       ? 'https://aiplatform.googleapis.com/v1/publishers/google'
@@ -116,10 +136,16 @@ export interface LlmCallResult {
   finishReason: string | null;
 }
 
+export interface RoutedChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export async function callRoutedLlm(params: {
   tier: ModelTier;
   system: string;
   prompt: string;
+  messages?: RoutedChatTurn[];
   maxTokens?: number;
   timeoutMs?: number;
   temperature?: number;
@@ -188,55 +214,77 @@ export async function callRoutedLlm(params: {
     }
 
     if (cfg.provider === 'gemini' || cfg.provider === 'vertex_express') {
-      const endpoint = `${cfg.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: params.system }] },
-          contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
-          generationConfig: {
-            maxOutputTokens: maxTokens,
-            temperature,
-            ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
-          },
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        throw new Error(`Gemini HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
+      const candidateModels = [...new Set([model, 'gemini-2.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean))];
+      const geminiContents =
+        params.messages && params.messages.length > 0
+          ? params.messages.map((m) => ({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: m.content }],
+            }))
+          : [{ role: 'user', parts: [{ text: params.prompt }] }];
+
+      let lastGeminiErr: Error | null = null;
+      for (const candidateModel of candidateModels) {
+        const endpoint = `${cfg.baseUrl}/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: params.system }] },
+            contents: geminiContents,
+            generationConfig: {
+              maxOutputTokens: maxTokens,
+              temperature,
+              ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+            },
+          }),
+        });
+        if (!res.ok) {
+          const body = await res.text().catch(() => '');
+          lastGeminiErr = new Error(`Gemini HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
+          if (res.status === 404) {
+            continue;
+          }
+          throw lastGeminiErr;
+        }
+        const data = (await res.json()) as {
+          candidates?: Array<{
+            finishReason?: string;
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+          usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+        };
+        const cand = data.candidates?.[0];
+        const text = (cand?.content?.parts ?? [])
+          .map((p) => p.text ?? '')
+          .join('\n');
+        return {
+          text,
+          promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+          completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+          model: candidateModel,
+          provider: cfg.provider,
+          finishReason: cand?.finishReason ?? null,
+        };
       }
-      const data = (await res.json()) as {
-        candidates?: Array<{
-          finishReason?: string;
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
-      };
-      const cand = data.candidates?.[0];
-      const text = (cand?.content?.parts ?? [])
-        .map((p) => p.text ?? '')
-        .join('\n');
-      return {
-        text,
-        promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
-        completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
-        model,
-        provider: cfg.provider,
-        finishReason: cand?.finishReason ?? null,
-      };
+      throw lastGeminiErr ?? new Error('Gemini request failed.');
     }
 
     // OpenAI-compatible & NVIDIA NIM
+    const chatMessages =
+      params.messages && params.messages.length > 0
+        ? [{ role: 'system', content: params.system }, ...params.messages]
+        : [
+            { role: 'system', content: params.system },
+            { role: 'user', content: params.prompt },
+          ];
+
     const bodyPayload: Record<string, unknown> = {
       model,
       max_tokens: maxTokens,
       temperature,
-      messages: [
-        { role: 'system', content: params.system },
-        { role: 'user', content: params.prompt },
-      ],
+      messages: chatMessages,
     };
     if (cfg.provider === 'nvidia') {
       // Keep NVIDIA Nemotron/Qwen fast & clean without leaking thinking prose into chat or JSON
@@ -292,6 +340,7 @@ export async function callRoutedLlmWithFailover(params: {
   tier: ModelTier;
   system: string;
   prompt: string;
+  messages?: RoutedChatTurn[];
   maxTokens?: number;
   timeoutMs?: number;
   temperature?: number;

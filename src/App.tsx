@@ -1067,6 +1067,15 @@ export function App() {
           navigateRoute('billing', err instanceof Error ? err.message : 'Upgrade to continue AI chat.');
           return;
         }
+        appendMessages(sessionId, [
+          {
+            id: `m-ai-err-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: `Live Gemini chat error: ${err instanceof Error ? err.message : 'Temporary provider issue — please retry.'}`,
+          },
+        ]);
+        return;
       }
     }
 
@@ -1075,6 +1084,10 @@ export function App() {
 
   async function sendFollowUp(question: string) {
     if (!activeSession || status !== null) return;
+    const priorHistory = activeSession.messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+      .slice(-12)
+      .map((m) => ({ role: m.role, content: m.content }));
     const userMsg: ChatMessage = {
       id: `m-u-${Date.now()}`,
       role: 'user',
@@ -1091,6 +1104,7 @@ export function App() {
         const grounded = await askLiveChat({
           auditId: activeSession.scan?.auditId ?? null,
           question,
+          history: priorHistory,
           report: activeSession.scan ?? null,
         });
         appendMessages(activeSession.id, [
@@ -1108,15 +1122,23 @@ export function App() {
         setStatus(null);
         return;
       } catch (err) {
+        setStatus(null);
         if (err && typeof err === 'object' && 'statusCode' in err && (err as { statusCode?: number }).statusCode === 402) {
-          setStatus(null);
           void fetchWalletSummary().then((w) => {
             if (w) setWallet(w);
           });
           navigateRoute('billing', err instanceof Error ? err.message : 'Upgrade to continue AI chat.');
           return;
         }
-        // Fallback to local assistant reply
+        appendMessages(activeSession.id, [
+          {
+            id: `m-ai-err-${Date.now()}`,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            content: `Live Gemini chat error: ${err instanceof Error ? err.message : 'Temporary provider issue — please retry.'}`,
+          },
+        ]);
+        return;
       }
     }
 

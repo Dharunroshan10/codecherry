@@ -49,6 +49,15 @@ const AnalyzeBodySchema = z.object({
 const ChatBodySchema = z.object({
   auditId: z.string().max(128).optional().nullable(),
   question: z.string().min(1).max(4000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().min(1).max(4000),
+      }),
+    )
+    .max(16)
+    .optional(),
   report: z.any().optional().nullable(),
 });
 
@@ -360,6 +369,7 @@ export default async function handler(
         report,
         chunks,
         question: parsed.data.question,
+        history: parsed.data.history,
         userId,
         idempotencyKey:
           typeof req.headers['idempotency-key'] === 'string'

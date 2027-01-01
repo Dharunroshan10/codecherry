@@ -524,6 +524,7 @@ export async function streamLiveAnalyze(
 export async function askLiveChat(params: {
   auditId?: string | null;
   question: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   report?: ScanSummary | null;
 }): Promise<{
   answer: string;
@@ -543,6 +544,7 @@ export async function askLiveChat(params: {
     body: JSON.stringify({
       auditId: params.auditId ?? undefined,
       question: params.question,
+      history: params.history,
       report: params.report ?? undefined,
     }),
   });

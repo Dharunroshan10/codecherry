@@ -23,7 +23,14 @@ export interface ModelRatePaisePer1M {
 }
 
 export const MODEL_RATE_CARD: Record<string, ModelRatePaisePer1M> = {
-  // Fast triage tier (Pass A & short grounded chat)
+  // Fast triage tier (Pass A & high-speed fallback)
+  'gemini-3.5-flash-lite': {
+    model: 'gemini-3.5-flash-lite',
+    tier: 'fast',
+    inputPaisePer1M: 1_000, // ₹10 / 1M input tokens
+    cachedInputPaisePer1M: 250, // ₹2.50 / 1M cached input tokens
+    outputPaisePer1M: 4_000, // ₹40 / 1M output tokens
+  },
   'gemini-2.5-flash-lite': {
     model: 'gemini-2.5-flash-lite',
     tier: 'fast',

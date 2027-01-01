@@ -147,19 +147,57 @@ export function isMasterGeminiConfigured(): boolean {
   return getMasterGeminiApiKey().length > 0;
 }
 
+const DEPRECATED_GEMINI_MODELS = new Set([
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+  'gemini-2.5-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+]);
+
+export function sanitizeGeminiModelName(rawModel: string | undefined | null, tier: MeteredModelTier): string {
+  const fallback = tier === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-2.5-flash';
+  const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '');
+  if (!cleaned || DEPRECATED_GEMINI_MODELS.has(cleaned.toLowerCase())) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 export function resolveModelForTier(tier: MeteredModelTier): string {
   if (tier === 'fast') {
-    return (
-      process.env.GOOGLE_FAST_MODEL?.trim() ||
-      process.env.GEMINI_FAST_MODEL?.trim() ||
-      'gemini-2.5-flash-lite'
+    return sanitizeGeminiModelName(
+      process.env.GOOGLE_FAST_MODEL || process.env.GEMINI_FAST_MODEL,
+      'fast',
     );
   }
-  return (
-    process.env.GOOGLE_REASONING_MODEL?.trim() ||
-    process.env.GEMINI_REASONING_MODEL?.trim() ||
-    'gemini-2.5-flash'
+  return sanitizeGeminiModelName(
+    process.env.GOOGLE_REASONING_MODEL || process.env.GEMINI_REASONING_MODEL,
+    'reasoning',
   );
+}
+
+function isModelNotFoundOrUnavailableError(err: unknown): boolean {
+  const obj = (err && typeof err === 'object' ? err : {}) as {
+    status?: number;
+    statusCode?: number;
+    code?: string | number;
+    message?: string;
+  };
+  const status = Number(obj.status ?? obj.statusCode ?? 0);
+  const text = `${obj.code ?? ''} ${obj.message ?? String(err ?? '')}`;
+  return (
+    status === 404 ||
+    /\b404\b|not.?found|no longer available|not supported for generateContent/i.test(text)
+  );
+}
+
+function buildFallbackModelOrder(primaryModel: string): string[] {
+  const order = [primaryModel, 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+  return [...new Set(order.filter(Boolean))];
 }
 
 let cachedSdkClient: GoogleGenAI | null = null;
@@ -170,9 +208,14 @@ function getLiveGeminiAdapter(): GeminiClientAdapter {
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
-  if (!cachedSdkClient || cachedSdkKey !== apiKey) {
-    cachedSdkClient = new GoogleGenAI({ apiKey });
-    cachedSdkKey = apiKey;
+  const useVertexExpress =
+    process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true' || apiKey.startsWith('AQ.');
+  const cacheSig = `${useVertexExpress ? 'vx:' : 'ai:'}${apiKey}`;
+  if (!cachedSdkClient || cachedSdkKey !== cacheSig) {
+    cachedSdkClient = useVertexExpress
+      ? new GoogleGenAI({ vertexai: true, apiKey })
+      : new GoogleGenAI({ apiKey });
+    cachedSdkKey = cacheSig;
   }
   const sdk = cachedSdkClient;
 
@@ -192,37 +235,60 @@ function getLiveGeminiAdapter(): GeminiClientAdapter {
         config.responseMimeType = 'application/json';
       }
 
-      const response = await sdk.models.generateContent({
-        model: params.model,
-        contents: params.contents,
-        config,
-      });
+      const candidatesToTry = buildFallbackModelOrder(params.model);
+      let lastErr: unknown = null;
+      for (const candidateModel of candidatesToTry) {
+        try {
+          const response = await sdk.models.generateContent({
+            model: candidateModel,
+            contents: params.contents,
+            config,
+          });
 
-      return {
-        text: response.text ?? '',
-        usageMetadata: response.usageMetadata,
-        candidates: response.candidates?.map((c) => ({
-          finishReason: typeof c.finishReason === 'string' ? c.finishReason : undefined,
-        })),
-      };
+          return {
+            text: response.text ?? '',
+            usageMetadata: response.usageMetadata,
+            candidates: response.candidates?.map((c) => ({
+              finishReason: typeof c.finishReason === 'string' ? c.finishReason : undefined,
+            })),
+          };
+        } catch (err) {
+          lastErr = err;
+          if (!isModelNotFoundOrUnavailableError(err)) {
+            throw err;
+          }
+        }
+      }
+      throw lastErr;
     },
 
     async generateContentStream(params) {
       const config: Record<string, unknown> = {
         maxOutputTokens: params.maxOutputTokens,
-        temperature: params.temperature ?? 0.2,
+        temperature: params.temperature ?? 0.35,
       };
       if (params.systemInstruction) {
         config.systemInstruction = params.systemInstruction;
       }
 
-      const stream = await sdk.models.generateContentStream({
-        model: params.model,
-        contents: params.contents,
-        config,
-      });
-
-      return stream as AsyncIterable<GeminiStreamChunkLike>;
+      const candidatesToTry = buildFallbackModelOrder(params.model);
+      let lastErr: unknown = null;
+      for (const candidateModel of candidatesToTry) {
+        try {
+          const stream = await sdk.models.generateContentStream({
+            model: candidateModel,
+            contents: params.contents,
+            config,
+          });
+          return stream as AsyncIterable<GeminiStreamChunkLike>;
+        } catch (err) {
+          lastErr = err;
+          if (!isModelNotFoundOrUnavailableError(err)) {
+            throw err;
+          }
+        }
+      }
+      throw lastErr;
     },
   };
 }
@@ -561,8 +627,8 @@ export async function runMeteredChatStream(params: {
   const spendGuard = params.deps?.spendGuard ?? defaultSpendGuard;
   const alertDispatcher = params.deps?.alertDispatcher ?? defaultAdminAlertDispatcher;
   const budgetPaiseHold = params.budgetPaiseHold ?? DEFAULT_CHAT_BUDGET_HOLD_PAISE;
-  const model = resolveModelForTier(params.modelTier ?? 'fast');
-  const maxOutputTokens = Math.max(64, Math.min(2048, Math.trunc(params.maxOutputTokens ?? 1024)));
+  const model = resolveModelForTier(params.modelTier ?? 'reasoning');
+  const maxOutputTokens = Math.max(64, Math.min(3072, Math.trunc(params.maxOutputTokens ?? 1800)));
 
   // Phase 1: Atomic Pre-Flight Reserve (1 chat credit + ₹3 hold)
   const reservation = await walletStore.reserveCredits({

@@ -1,20 +1,32 @@
 import crypto from 'node:crypto';
+import { isAdminUser } from '../billing/razorpayService.ts';
 import { defaultWalletStore } from '../billing/walletStore.ts';
 import { searchHybrid } from '../stage2/indexStore.ts';
 import {
   callRoutedLlmWithFailover,
   detectLlmConfig,
   resolveAllLlmProviders,
+  type RoutedChatTurn,
 } from '../stage4/llmRouter.ts';
 import {
+  DailyBudgetCircuitOpenError,
+  InsufficientCreditsError,
   isMasterGeminiConfigured,
+  PrepayExhaustedError,
+  RateLimitExceededError,
   runMeteredChatStream,
 } from '../../src/lib/ai/metered-gateway.ts';
 import type { AuditDatabase } from '../storage/database.ts';
 import type { AuditReport, ChatCitation, ChatResponse, CodeChunk } from '../types.ts';
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 function extractMentionedFilePaths(question: string): string[] {
-  const re = /(?:^|[\s"'`(])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|[a-zA-Z0-9_-]+\.(?:ts|tsx|js|jsx|py|sql|env|json|yaml|yml|go|php))\b/g;
+  const re =
+    /(?:^|[\s"'`(])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|[a-zA-Z0-9_-]+\.(?:ts|tsx|js|jsx|py|sql|env|json|yaml|yml|go|php))\b/g;
   const matches = new Set<string>();
   let m: RegExpExecArray | null;
   while ((m = re.exec(question)) !== null) {
@@ -26,10 +38,17 @@ function extractMentionedFilePaths(question: string): string[] {
 function scoreChunksInMemory(
   chunks: CodeChunk[],
   question: string,
-  topK = 6,
+  topK = 8,
 ): Array<{ chunk: CodeChunk; score: number }> {
   if (chunks.length === 0) return [];
-  const terms = [...new Set(question.toLowerCase().split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 2))];
+  const terms = [
+    ...new Set(
+      question
+        .toLowerCase()
+        .split(/[^a-z0-9_.-]+/)
+        .filter((t) => t.length >= 2),
+    ),
+  ];
   if (terms.length === 0) {
     return chunks.slice(0, topK).map((chunk) => ({ chunk, score: 0.5 }));
   }
@@ -46,84 +65,276 @@ function scoreChunksInMemory(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.filter((s) => s.score > 0).slice(0, topK);
+  const positive = scored.filter((s) => s.score > 0).slice(0, topK);
+  return positive.length > 0 ? positive : chunks.slice(0, Math.min(4, topK)).map((chunk) => ({ chunk, score: 0.25 }));
+}
+
+function normalizeConversationTurns(
+  history: ChatHistoryTurn[] | undefined,
+  question: string,
+): RoutedChatTurn[] {
+  const cleanQuestion = question.trim();
+  const prior: RoutedChatTurn[] = [];
+
+  for (const item of (history ?? []).slice(-12)) {
+    const text = (item.content ?? '').trim();
+    if (!text) continue;
+    const role: 'user' | 'assistant' = item.role === 'assistant' ? 'assistant' : 'user';
+    prior.push({ role, content: text.slice(0, 2600) });
+  }
+
+  // Drop duplicate trailing user turn if frontend already appended the current question
+  if (
+    prior.length > 0 &&
+    prior[prior.length - 1].role === 'user' &&
+    prior[prior.length - 1].content === cleanQuestion
+  ) {
+    prior.pop();
+  }
+
+  // Gemini multi-turn requires first turn to be 'user' and consecutive same-role turns merged
+  const normalized: RoutedChatTurn[] = [];
+  for (const turn of [...prior, { role: 'user' as const, content: cleanQuestion }]) {
+    if (normalized.length === 0 && turn.role !== 'user') continue;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.content = `${prev.content}\n\n${turn.content}`;
+    } else {
+      normalized.push({ ...turn });
+    }
+  }
+
+  return normalized.length > 0 ? normalized : [{ role: 'user', content: cleanQuestion }];
+}
+
+function buildGeneralSystemPrompt(): string {
+  return [
+    'You are CodeCherry — a deeply intelligent principal software architect, application security engineer, and technical co-founder.',
+    '',
+    'CORE BEHAVIOR & INTELLIGENCE:',
+    '1. Answer the user’s exact question directly, thoughtfully, and flexibly — NEVER dump canned menus, rigid boilerplate, or generic filler.',
+    '2. Generalize naturally across any topic the user asks: code security, full-stack architecture, debugging, writing production code, cloud/Vercel/Supabase/Docker setup, performance, threat modeling, or general software engineering.',
+    '3. Match the user’s language organically: if they ask in Tamil or Tanglish, reply in natural, clear Tamil/Tanglish (keeping code blocks and technical identifiers crisp); if they ask in English, reply in crisp, direct English.',
+    '4. No codebase is attached to this session yet — if they ask to audit their specific app, let them know they can also drop a folder, paste a GitHub repo URL, or probe a live URL anytime, AFTER answering their actual question thoroughly.',
+  ].join('\n');
+}
+
+function buildAuditSystemPrompt(params: {
+  report: AuditReport;
+  hits: Array<{ chunk: CodeChunk; score: number }>;
+  unseenFilesRefused: string[];
+}): string {
+  const { report, hits, unseenFilesRefused } = params;
+  const overview = report.architectureOverview;
+
+  const findingsContext = report.findings.slice(0, 14).map((f) => {
+    const codeLines =
+      f.codeContext && f.codeContext.length > 0
+        ? f.codeContext.map((c) => `${c.line}${c.highlight ? '>' : ':'} ${c.text}`).join('\n')
+        : `${f.line}> ${f.snippet || f.evidence}`;
+    return [
+      `### Finding #${f.rank} [${f.severity}] — ${f.title}`,
+      `- File: ${f.file}:${f.line} | Rule: ${f.ruleId} | Category: ${f.category} | Est. fix: $${f.fixEstimateUsd}`,
+      `- Summary: ${f.summary}`,
+      f.blastRadiusCount ? `- Downstream Blast Radius (${f.blastRadiusCount} files): ${(f.blastRadiusFiles ?? []).slice(0, 6).join(', ')}` : null,
+      `- Code excerpt:\n${codeLines}`,
+      f.vaccinePatch?.unifiedDiff
+        ? `- Verified Vaccine Patch (${f.vaccinePatch.vaccineStatus}):\n${f.vaccinePatch.unifiedDiff.slice(0, 500)}`
+        : null,
+      `- Base Fix Prompt:\n${f.fixPrompt.slice(0, 550)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  });
+
+  const chunksContext = hits.slice(0, 6).map(
+    (h) =>
+      `### ${h.chunk.file}:${h.chunk.startLine}-${h.chunk.endLine}${h.chunk.symbolName ? ` (${h.chunk.symbolName})` : ''}\n${h.chunk.content.slice(0, 1100)}`,
+  );
+
+  const chainsContext = (report.attackChains ?? [])
+    .slice(0, 4)
+    .map(
+      (c) =>
+        `- [${c.severity} · Exploitability ${c.exploitabilityScore}/100] ${c.title}: ${c.hops.map((h) => h.label).join(' -> ')}`,
+    );
+
+  return [
+    'You are CodeCherry — a principal application security engineer, software architect, and technical co-founder.',
+    '',
+    'HOW TO THINK & RESPOND (CRITICAL):',
+    '1. NEVER output robotic menu lists ("Ask explain #1...") or rigid pre-baked templates. Think deeply about what the user is ACTUALLY asking and tailor the structure, tone, and depth directly to their intent.',
+    '2. REASON IN CONTEXT LIKE A SENIOR ENGINEER:',
+    '   - Inspect the real code snippets, file extensions, and project structure below.',
+    '   - Distinguish real production exploitability from low-risk or static-only patterns (for example, explain honestly if a flagged line lives inside a static frontend HTML portfolio vs. a live backend API/database route, and tell the user what truly matters first).',
+    '   - When asked for a fix or a combined fix prompt, synthesize a clean, cohesive, conflict-free engineering plan or ready-to-paste AI builder prompt (for Cursor / Antigravity / Claude Code / Lovable / Bolt / Replit) citing exact file paths, line numbers, and safe code changes.',
+    '3. GENERALIZE FREELY: If the user asks broader follow-up questions (rewriting code, architecture advice, performance, deployment, testing, or general CS/security concepts beyond the findings), answer with full senior-engineer intelligence.',
+    '4. LANGUAGE ADAPTATION: Match the user’s language naturally (English, Tamil, or Tanglish). If they write in Tamil, explain clearly in natural Tamil/Tanglish while keeping code and file paths exact.',
+    '5. GROUNDING HONESTY: Cite exact `file:line` references whenever discussing this project’s code. Never invent contents for files not shown in the file tree or chunks.',
+    unseenFilesRefused.length > 0
+      ? `6. UNINDEXED FILE NOTICE: The user mentioned ${unseenFilesRefused.join(', ')}, which is NOT present in this indexed scan. Explicitly state "I haven't seen ${unseenFilesRefused.join(', ')} in this indexed audit" so you never guess its contents, then still helpfully answer any general engineering part of their question.`
+      : null,
+    '',
+    '=== AUDITED PROJECT CONTEXT ===',
+    `Project: ${report.sourceLabel}`,
+    `Safety Score: ${report.score}/100 | Merge Risk: ${report.mergeRiskScore ?? 0}/100 | Files Scanned: ${report.filesScanned} (${report.linesScanned} lines)`,
+    `Severity Counts: ${report.counts.CRITICAL} Critical, ${report.counts.HIGH} High, ${report.counts.MEDIUM} Medium, ${report.counts.LOW} Low | Est. Total Fix: $${report.totalFixUsd}`,
+    overview?.projectSummary ? `Overview: ${overview.projectSummary}` : null,
+    overview?.techStack?.length ? `Tech Stack: ${overview.techStack.join(', ')}` : null,
+    overview?.fileTree?.length
+      ? `Indexed File Tree (${overview.fileTree.length} paths): ${overview.fileTree.slice(0, 90).join(', ')}`
+      : null,
+    chainsContext.length > 0 ? `\n=== MULTI-HOP ATTACK CHAINS ===\n${chainsContext.join('\n')}` : null,
+    findingsContext.length > 0
+      ? `\n=== RANKED FINDINGS (${report.findings.length} total) ===\n${findingsContext.join('\n\n')}`
+      : '\n=== RANKED FINDINGS ===\n0 security findings flagged.',
+    chunksContext.length > 0
+      ? `\n=== RELEVANT SOURCE CODE CHUNKS ===\n${chunksContext.join('\n\n')}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function runLiveGeneralizedLlmChat(params: {
+  userId?: string;
+  auditId: string | null;
+  idempotencyKey?: string;
+  systemPrompt: string;
+  turns: RoutedChatTurn[];
+  question: string;
+  onChunk?: (chunk: string) => void | Promise<void>;
+  signal?: AbortSignal;
+}): Promise<{
+  text: string;
+  llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
+  model: string | null;
+  provider: ChatResponse['provider'];
+} | null> {
+  const providers = resolveAllLlmProviders();
+  const hasGeminiMaster = isMasterGeminiConfigured();
+  const adminBypass = params.userId ? isAdminUser(params.userId) : false;
+  const shouldMeter = Boolean(
+    params.userId && !adminBypass && defaultWalletStore.isReady() && hasGeminiMaster,
+  );
+
+  if (shouldMeter && params.userId) {
+    try {
+      const metered = await runMeteredChatStream({
+        userId: params.userId,
+        auditId: params.auditId,
+        idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
+        systemPrompt: params.systemPrompt,
+        modelTier: 'reasoning',
+        messages: params.turns,
+        maxOutputTokens: 2048,
+        signal: params.signal,
+        onChunk: params.onChunk ?? (() => undefined),
+      });
+      if (metered.text.trim().length > 0) {
+        return {
+          text: metered.text.trim(),
+          llmStatus: 'live',
+          model: metered.model,
+          provider: 'gemini',
+        };
+      }
+    } catch (err) {
+      // Always propagate real billing/rate guardrails cleanly
+      if (
+        err instanceof InsufficientCreditsError ||
+        err instanceof PrepayExhaustedError ||
+        err instanceof DailyBudgetCircuitOpenError ||
+        err instanceof RateLimitExceededError
+      ) {
+        throw err;
+      }
+      // For any non-billing DB or SDK transport hiccup, fall through to direct Gemini -> NVIDIA failover!
+    }
+  }
+
+  if (providers.length > 0) {
+    try {
+      const { result } = await callRoutedLlmWithFailover({
+        tier: 'reasoning',
+        providers,
+        maxTokens: 2048,
+        timeoutMs: 28_000,
+        temperature: 0.35,
+        system: params.systemPrompt,
+        prompt: params.question,
+        messages: params.turns,
+      });
+      if (result.text.trim().length > 0) {
+        return {
+          text: result.text.trim(),
+          llmStatus: 'live',
+          model: result.model,
+          provider: result.provider,
+        };
+      }
+    } catch {
+      return {
+        text: '',
+        llmStatus: 'fallback_error',
+        model: null,
+        provider: null,
+      };
+    }
+  }
+
+  return null;
 }
 
 /**
- * Shared grounded AI chat usable in BOTH Vercel Serverless (Postgres chunks) and local Express (SQLite index).
- * Always uses Gemini primary -> NVIDIA failover and grounds every claim in the real fileTree, findings, and code chunks.
+ * Shared grounded & generalized AI chat usable in BOTH Vercel Serverless and local Express.
+ * Uses Gemini 2.5 Flash reasoning (with automatic 3.5-flash-lite & NVIDIA failover) + full multi-turn memory.
  */
 export async function answerGroundedChatFromReport(params: {
   report: AuditReport | null;
   chunks: CodeChunk[];
   question: string;
+  history?: ChatHistoryTurn[];
   userId?: string;
   idempotencyKey?: string;
   onChunk?: (chunk: string) => void | Promise<void>;
   signal?: AbortSignal;
 }): Promise<ChatResponse> {
   const { report, chunks, question } = params;
-  const shouldMeter = Boolean(
-    params.userId && defaultWalletStore.isReady() && isMasterGeminiConfigured(),
-  );
+  const turns = normalizeConversationTurns(params.history, question);
 
   if (!report) {
-    if (shouldMeter && params.userId) {
-      const metered = await runMeteredChatStream({
-        userId: params.userId,
-        auditId: null,
-        idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
-        systemPrompt:
-          'You are CodeCherry, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
-        messages: [{ role: 'user', content: question }],
-        maxOutputTokens: 600,
-        signal: params.signal,
-        onChunk: params.onChunk ?? (() => undefined),
-      });
+    const systemPrompt = buildGeneralSystemPrompt();
+    const live = await runLiveGeneralizedLlmChat({
+      userId: params.userId,
+      auditId: null,
+      idempotencyKey: params.idempotencyKey,
+      systemPrompt,
+      turns,
+      question,
+      onChunk: params.onChunk,
+      signal: params.signal,
+    });
+
+    if (live && live.text) {
       return {
-        answer: metered.text.trim(),
+        answer: live.text,
         citations: [],
         grounded: true,
         unseenFilesRefused: [],
         llmStatus: 'live',
-        model: metered.model,
-        provider: 'gemini',
+        model: live.model,
+        provider: live.provider,
       };
     }
 
-    const providers = resolveAllLlmProviders();
-    if (providers.length > 0) {
-      try {
-        const { result } = await callRoutedLlmWithFailover({
-          tier: 'fast',
-          providers,
-          maxTokens: 600,
-          timeoutMs: 14_000,
-          temperature: 0.2,
-          system:
-            'You are CodeCherry, a crisp, helpful application security assistant for founders and developers. Answer general security questions clearly in plain English and invite the user to paste a GitHub repo URL, web link, or upload a code folder for a file-by-file audit.',
-          prompt: question,
-        });
-        return {
-          answer: result.text.trim(),
-          citations: [],
-          grounded: true,
-          unseenFilesRefused: [],
-          llmStatus: 'live',
-          model: result.model,
-          provider: result.provider,
-        };
-      } catch {
-        // Fall through to static hint
-      }
-    }
     return {
       answer:
         'Upload a code folder, attach files, paste a public GitHub repo URL (like `https://github.com/owner/repo`), or paste a web link first — I’ll analyze the file structure, rank every issue, and answer questions grounded in your code.',
       citations: [],
       grounded: false,
       unseenFilesRefused: [],
-      llmStatus: providers.length === 0 ? 'fallback_no_key' : 'fallback_error',
+      llmStatus: live?.llmStatus ?? 'fallback_no_key',
     };
   }
 
@@ -143,7 +354,9 @@ export async function answerGroundedChatFromReport(params: {
     return true;
   });
 
-  if (unseenFilesRefused.length > 0) {
+  // When offline / zero LLM keys configured (unit-test & air-gapped deterministic mode), return exact unseen refusal
+  const llmConfigured = isMasterGeminiConfigured() || resolveAllLlmProviders().length > 0;
+  if (unseenFilesRefused.length > 0 && !llmConfigured) {
     return {
       answer: `I haven't seen **${unseenFilesRefused.join(', ')}** in this indexed audit (${report.sourceLabel} · ${report.filesScanned} files scanned), so I won't guess what's inside it. Ask about an indexed file or re-run the scan with that file included.`,
       citations: [],
@@ -154,108 +367,63 @@ export async function answerGroundedChatFromReport(params: {
   }
 
   const hits = scoreChunksInMemory(chunks, question, 6);
-  const citations: ChatCitation[] = hits.map((h) => ({
-    file: h.chunk.file,
-    startLine: h.chunk.startLine,
-    endLine: h.chunk.endLine,
-    symbolName: h.chunk.symbolName,
-    score: h.score,
-  }));
+  const citations: ChatCitation[] =
+    unseenFilesRefused.length > 0
+      ? []
+      : hits.map((h) => ({
+          file: h.chunk.file,
+          startLine: h.chunk.startLine,
+          endLine: h.chunk.endLine,
+          symbolName: h.chunk.symbolName,
+          score: h.score,
+        }));
 
-  const qLower = question.toLowerCase();
-  const matchedFindings = report.findings.filter((f) => {
-    const rankMatch = qLower.match(/#(\d+)/);
-    if (rankMatch && f.rank === Number(rankMatch[1])) return true;
-    return (
-      f.file.toLowerCase().includes(qLower.trim()) ||
-      qLower.includes(f.category.toLowerCase()) ||
-      qLower.includes(f.ruleId.toLowerCase())
-    );
+  const systemPrompt = buildAuditSystemPrompt({
+    report,
+    hits,
+    unseenFilesRefused,
   });
 
-  const relevantFindings =
-    matchedFindings.length > 0 ? matchedFindings.slice(0, 5) : report.findings.slice(0, 5);
-
-  const systemPrompt =
-    'You are CodeCherry, a grounded AI application security engineer and code architect. Answer the user question thoroughly and directly using the provided architecture overview, file tree, ranked findings, and code chunks. Cite exact `file:line` paths whenever referencing code. If a user asks about something not present in the context, state clearly what is visible and do not fabricate unseen files.';
-
-  const groundedPrompt = JSON.stringify({
+  const live = await runLiveGeneralizedLlmChat({
+    userId: params.userId,
+    auditId: report.id ?? null,
+    idempotencyKey: params.idempotencyKey,
+    systemPrompt,
+    turns,
     question,
-    repo: report.sourceLabel,
-    score: report.score,
-    mergeRiskScore: report.mergeRiskScore,
-    filesScanned: report.filesScanned,
-    architectureOverview: report.architectureOverview ?? null,
-    findings: relevantFindings.map((f) => ({
-      rank: f.rank,
-      severity: f.severity,
-      title: f.title,
-      file: f.file,
-      line: f.line,
-      summary: f.summary,
-      evidence: f.evidence,
-      fixEstimateUsd: f.fixEstimateUsd,
-      fixPrompt: f.fixPrompt.slice(0, 600),
-    })),
-    codeChunks: hits.slice(0, 5).map((h) => ({
-      file: h.chunk.file,
-      lines: `${h.chunk.startLine}-${h.chunk.endLine}`,
-      symbol: h.chunk.symbolName,
-      content: h.chunk.content.slice(0, 950),
-    })),
+    onChunk: params.onChunk,
+    signal: params.signal,
   });
 
-  if (shouldMeter && params.userId) {
-    const metered = await runMeteredChatStream({
-      userId: params.userId,
-      auditId: report.id ?? null,
-      idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
-      systemPrompt,
-      messages: [{ role: 'user', content: groundedPrompt }],
-      maxOutputTokens: 900,
-      signal: params.signal,
-      onChunk: params.onChunk ?? (() => undefined),
-    });
+  if (live && live.text) {
+    const finalAnswer =
+      unseenFilesRefused.length > 0 && !live.text.toLowerCase().includes("haven't seen")
+        ? `*(Note: I haven't seen **${unseenFilesRefused.join(', ')}** in this indexed audit of ${report.sourceLabel}.)*\n\n${live.text}`
+        : live.text;
 
     return {
-      answer: metered.text.trim(),
+      answer: finalAnswer,
       citations,
       grounded: true,
-      unseenFilesRefused: [],
+      unseenFilesRefused,
       llmStatus: 'live',
-      model: metered.model,
-      provider: 'gemini',
+      model: live.model,
+      provider: live.provider,
     };
   }
 
-  const providers = resolveAllLlmProviders();
-  if (providers.length > 0) {
-    try {
-      const { result } = await callRoutedLlmWithFailover({
-        tier: 'fast',
-        providers,
-        maxTokens: 900,
-        timeoutMs: 18_000,
-        temperature: 0.15,
-        system: systemPrompt,
-        prompt: groundedPrompt,
-      });
-
-      return {
-        answer: result.text.trim(),
-        citations,
-        grounded: true,
-        unseenFilesRefused: [],
-        llmStatus: 'live',
-        model: result.model,
-        provider: result.provider,
-      };
-    } catch {
-      // Fall through to deterministic grounded answer
-    }
+  if (unseenFilesRefused.length > 0) {
+    return {
+      answer: `I haven't seen **${unseenFilesRefused.join(', ')}** in this indexed audit (${report.sourceLabel} · ${report.filesScanned} files scanned), so I won't guess what's inside it. Ask about an indexed file or re-run the scan with that file included.`,
+      citations: [],
+      grounded: true,
+      unseenFilesRefused,
+      llmStatus: live?.llmStatus ?? 'fallback_no_key',
+    };
   }
 
-  // Deterministic grounded reply with mandatory file:line citations
+  // Deterministic offline fallback (only when NO LLM API key is configured)
+  const relevantFindings = report.findings.slice(0, 5);
   const lines: string[] = [];
   if (report.architectureOverview?.projectSummary) {
     lines.push(report.architectureOverview.projectSummary);
@@ -290,7 +458,7 @@ export async function answerGroundedChatFromReport(params: {
     citations,
     grounded: true,
     unseenFilesRefused: [],
-    llmStatus: providers.length === 0 ? 'fallback_no_key' : 'fallback_error',
+    llmStatus: live?.llmStatus ?? 'fallback_no_key',
   };
 }
 
@@ -298,10 +466,16 @@ export async function answerGroundedQuestion(params: {
   db: AuditDatabase;
   auditId: string;
   question: string;
+  history?: ChatHistoryTurn[];
 }): Promise<ChatResponse> {
   const report = params.db.getReport(params.auditId);
   if (!report) {
-    return answerGroundedChatFromReport({ report: null, chunks: [], question: params.question });
+    return answerGroundedChatFromReport({
+      report: null,
+      chunks: [],
+      question: params.question,
+      history: params.history,
+    });
   }
 
   const hits = searchHybrid(params.db, report.repoId, report.commitSha, params.question, 6);
@@ -310,5 +484,6 @@ export async function answerGroundedQuestion(params: {
     report,
     chunks,
     question: params.question,
+    history: params.history,
   });
 }
