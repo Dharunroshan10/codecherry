@@ -278,6 +278,7 @@ export function ScorecardSummary({
                     className="findings-index__btn"
                     onClick={() => onJumpToFinding?.(finding)}
                   >
+                    <span className="rank-badge">#{finding.rank}</span>
                     <span className={`findings-index__sev ${sevMod}`}>
                       <span className="findings-index__dot" aria-hidden="true" />
                       <span>{sevText}</span>

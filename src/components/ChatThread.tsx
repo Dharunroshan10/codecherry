@@ -116,7 +116,7 @@ function renderFormattedContent(content: string): ReactNode {
 
     const paragraphs = part.split(/\n\n+/).filter((p) => p.trim().length > 0);
     return paragraphs.map((para, pIdx) => {
-      const tokens = para.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+      const tokens = para.split(/(\*\*[^*]+\*\*|`[^`]+`|#\d+\b)/g);
       return (
         <p key={`${i}-${pIdx}`}>
           {tokens.map((tok, tIdx) => {
@@ -128,6 +128,13 @@ function renderFormattedContent(content: string): ReactNode {
                 <code key={tIdx} className="msg-ai__code">
                   {tok.slice(1, -1)}
                 </code>
+              );
+            }
+            if (/^#\d+$/.test(tok)) {
+              return (
+                <span key={tIdx} className="rank-inline">
+                  {tok}
+                </span>
               );
             }
             return tok;
@@ -186,13 +193,15 @@ function CodexWorkBlock({
   const steps: Array<{
     key: 'reading' | 'analysing' | 'ranking';
     label: string;
+    tag: string;
     detail?: string;
   }> = [
     {
       key: 'reading',
+      tag: 'AST',
       label: uploadProgress
-        ? `Reading files (${uploadProgress.processedFiles}/${uploadProgress.totalFiles})`
-        : 'Reading files',
+        ? `Entering codebase (${uploadProgress.processedFiles}/${uploadProgress.totalFiles} files)`
+        : 'Entering codebase & mapping imports',
       detail:
         phase === 'reading' && uploadProgress?.currentFile
           ? uploadProgress.currentFile
@@ -200,16 +209,18 @@ function CodexWorkBlock({
     },
     {
       key: 'analysing',
-      label: 'Checking security rules',
+      tag: 'SCAN',
+      label: 'Analysing security rules & reachability',
       detail:
         phase === 'analysing'
-          ? uploadProgress?.currentFile || 'Secrets, RLS, webhooks, auth & CORS'
+          ? uploadProgress?.currentFile || 'Secrets, RLS, webhooks, auth & attack chains'
           : undefined,
     },
     {
       key: 'ranking',
-      label: 'Ranking issues & drafting prompts',
-      detail: phase === 'ranking' ? 'Ordering by real breach impact' : undefined,
+      tag: 'RANK',
+      label: 'Ranking issues & generating fix prompts',
+      detail: phase === 'ranking' ? 'Ordering #1 → #N by real breach impact' : undefined,
     },
   ];
 
@@ -270,6 +281,12 @@ function CodexWorkBlock({
           />
         </div>
 
+        {!isDone && (
+          <div className="work-block__scanline" aria-hidden="true">
+            <div className="work-block__scanline-bar" />
+          </div>
+        )}
+
         <ul className="work-block__steps" aria-label="Scan progress steps">
           {steps.map((step, idx) => {
             const stepState =
@@ -287,7 +304,16 @@ function CodexWorkBlock({
                   )}
                 </span>
                 <div className="work-step__content">
-                  <span className="work-step__label">{step.label}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      className={`work-stage-badge ${
+                        stepState === 'active' ? 'work-stage-badge--active' : ''
+                      }`}
+                    >
+                      {step.tag}
+                    </span>
+                    <span className="work-step__label">{step.label}</span>
+                  </div>
                   {step.detail && (
                     <span key={step.detail} className="work-step__ticker">
                       {step.detail}

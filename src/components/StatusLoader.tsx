@@ -8,8 +8,6 @@ const THINKING_DELAYS = [
   0.0, 0.25, 0.45, 0.25, 0.0,
 ];
 
-const RING_ANGLES = [0, 36, 72, 108, 144, 180, 216, 252, 288, 324];
-
 interface StatusLoaderProps {
   variant: LoaderVariant;
   label?: string;
@@ -82,17 +80,9 @@ export function StatusLoader({
         )}
 
         {variant === 'analysing' && (
-          <span className="loader-ring">
-            {RING_ANGLES.map((deg, idx) => (
-              <span
-                key={deg}
-                className="loader-ring__block"
-                style={{
-                  transform: `translate(-50%, -50%) rotate(${deg}deg) translateY(${compact ? '-7px' : '-9px'})`,
-                  animationDelay: `${idx * 0.14}s`,
-                }}
-              />
-            ))}
+          <span className="loader-radar">
+            <span className="loader-radar__sweep" />
+            <span className="loader-radar__core" />
           </span>
         )}
 

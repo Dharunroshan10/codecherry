@@ -77,7 +77,7 @@ export function EmptyState({
             </span>
             <span className="source-card__text">
               <span className="source-card__title">Upload folder</span>
-              <span className="source-card__desc">Local directory or .zip archive</span>
+              <span className="source-card__desc">Drop folder (zero prompt) or pick dir</span>
             </span>
           </button>
 
@@ -125,7 +125,7 @@ export function EmptyState({
         </div>
 
         <div className="spec-strip">
-          <span>Layer 1 Deterministic · $0</span>
+          <span>Drag &amp; drop folder or .zip (no browser popup)</span>
           <span className="spec-strip__sep" aria-hidden="true">/</span>
           <span>AST Blast Radius &amp; Attack Chains</span>
           <span className="spec-strip__sep" aria-hidden="true">/</span>
@@ -134,7 +134,7 @@ export function EmptyState({
             className="spec-strip__link"
             onClick={onPickFiles}
           >
-            Attach individual files
+            Attach files / .zip
           </button>
         </div>
       </div>
