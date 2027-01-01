@@ -1,16 +1,11 @@
 import crypto from 'node:crypto';
 import { betterAuth } from 'better-auth';
-import { Pool } from 'pg';
+import { getSharedDatabaseUrl, getSharedPgPool } from './storage/pgPool.ts';
 
 const DEV_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getDatabaseUrl(): string {
-  return (
-    process.env.DATABASE_URL?.trim() ||
-    process.env.POSTGRES_URL?.trim() ||
-    process.env.POSTGRES_URL_NON_POOLING?.trim() ||
-    ''
-  );
+  return getSharedDatabaseUrl();
 }
 
 function getAuthSecret(): string {
@@ -52,45 +47,13 @@ function getTrustedOrigins(): string[] {
   return Array.from(origins);
 }
 
-function buildPgPool(rawConnectionString: string): Pool {
-  const isLocal =
-    rawConnectionString.includes('localhost') || rawConnectionString.includes('127.0.0.1');
-
-  // Remove sslmode query parameter so pg uses our explicit ssl option without self-signed cert failures on Supabase pooler.
-  let connectionString = rawConnectionString;
-  if (!isLocal) {
-    try {
-      const parsed = new URL(rawConnectionString);
-      parsed.searchParams.delete('sslmode');
-      parsed.searchParams.delete('uselibpqcompat');
-      connectionString = parsed.toString();
-    } catch {
-      connectionString = rawConnectionString;
-    }
-  }
-
-  const pool = new Pool({
-    connectionString,
-    ssl: isLocal ? undefined : { rejectUnauthorized: false },
-    max: 5,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
-  });
-  pool.on('error', () => undefined);
-  return pool;
-}
-
 function createBetterAuth() {
-  const dbUrl = getDatabaseUrl();
+  const sharedPool = getSharedPgPool();
   const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
 
-  if (dbUrl && !cachedPool) {
-    cachedPool = buildPgPool(dbUrl);
-  }
-
   return betterAuth({
-    database: cachedPool ?? undefined,
+    database: sharedPool ?? undefined,
     secret: getAuthSecret(),
     baseURL: process.env.BETTER_AUTH_URL?.trim() || undefined,
     trustedOrigins: getTrustedOrigins(),
@@ -117,7 +80,6 @@ function createBetterAuth() {
 }
 
 let cachedAuth: ReturnType<typeof createBetterAuth> | null = null;
-let cachedPool: Pool | null = null;
 
 export function isBetterAuthDbReady(): boolean {
   return Boolean(getDatabaseUrl());

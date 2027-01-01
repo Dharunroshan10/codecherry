@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import type { WalletPlanTier } from '../../src/lib/billing/plans.ts';
+import {
+  buildServerlessPgPool,
+  getSharedDatabaseUrl,
+  getSharedPgPool,
+} from '../storage/pgPool.ts';
 
 export type CreditType = 'scan' | 'fix_unlock' | 'chat';
 export type UsageFeatureTag =
@@ -211,48 +216,15 @@ export interface WalletStoreInterface {
 }
 
 function getDatabaseUrl(): string {
-  return (
-    process.env.DATABASE_URL?.trim() ||
-    process.env.POSTGRES_URL?.trim() ||
-    process.env.POSTGRES_URL_NON_POOLING?.trim() ||
-    ''
-  );
+  return getSharedDatabaseUrl();
 }
 
 export function buildWalletPgPool(rawConnectionString: string): Pool {
-  const isLocal =
-    rawConnectionString.includes('localhost') || rawConnectionString.includes('127.0.0.1');
-  let connectionString = rawConnectionString;
-  if (!isLocal) {
-    try {
-      const parsed = new URL(rawConnectionString);
-      parsed.searchParams.delete('sslmode');
-      parsed.searchParams.delete('uselibpqcompat');
-      connectionString = parsed.toString();
-    } catch {
-      connectionString = rawConnectionString;
-    }
-  }
-  const pool = new Pool({
-    connectionString,
-    ssl: isLocal ? undefined : { rejectUnauthorized: false },
-    max: 10,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 8_000,
-  });
-  pool.on('error', () => undefined);
-  return pool;
+  return buildServerlessPgPool(rawConnectionString);
 }
 
-let sharedPool: Pool | null = null;
-
 export function getSharedWalletPgPool(): Pool | null {
-  const url = getDatabaseUrl();
-  if (!url) return null;
-  if (!sharedPool) {
-    sharedPool = buildWalletPgPool(url);
-  }
-  return sharedPool;
+  return getSharedPgPool();
 }
 
 export function formatIstDateString(date = new Date()): string {

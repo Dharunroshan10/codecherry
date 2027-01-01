@@ -1,53 +1,11 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { scrubSecrets } from '../security/logScrubber.ts';
-
-function getDatabaseUrl(): string {
-  return (
-    process.env.DATABASE_URL?.trim() ||
-    process.env.POSTGRES_URL?.trim() ||
-    process.env.POSTGRES_URL_NON_POOLING?.trim() ||
-    ''
-  );
-}
-
-function buildPgPool(rawConnectionString: string): Pool {
-  const isLocal =
-    rawConnectionString.includes('localhost') || rawConnectionString.includes('127.0.0.1');
-
-  let connectionString = rawConnectionString;
-  if (!isLocal) {
-    try {
-      const parsed = new URL(rawConnectionString);
-      parsed.searchParams.delete('sslmode');
-      parsed.searchParams.delete('uselibpqcompat');
-      connectionString = parsed.toString();
-    } catch {
-      connectionString = rawConnectionString;
-    }
-  }
-
-  const pool = new Pool({
-    connectionString,
-    ssl: isLocal ? undefined : { rejectUnauthorized: false },
-    max: 4,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 8_000,
-  });
-  pool.on('error', () => undefined);
-  return pool;
-}
-
-let cachedPool: Pool | null = null;
+import { getSharedPgPool } from './pgPool.ts';
 
 function getPool(): Pool | null {
-  const dbUrl = getDatabaseUrl();
-  if (!dbUrl) return null;
-  if (!cachedPool) {
-    cachedPool = buildPgPool(dbUrl);
-  }
-  return cachedPool;
+  return getSharedPgPool();
 }
 
 export type ActivityEventType =

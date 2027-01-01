@@ -1,18 +1,10 @@
-import pg from 'pg';
+import type pg from 'pg';
 import { safeLog } from '../security/logScrubber.ts';
+import { getSharedPgPool } from '../storage/pgPool.ts';
 import type { CodeChunk } from '../types.ts';
 
-const { Pool } = pg;
-
-let pool: pg.Pool | null = null;
-
 function getPool(): pg.Pool | null {
-  const url = process.env.DATABASE_URL?.trim();
-  if (!url) return null;
-  if (!pool) {
-    pool = new Pool({ connectionString: url, max: 6, idleTimeoutMillis: 30_000 });
-  }
-  return pool;
+  return getSharedPgPool();
 }
 
 function toPgVectorLiteral(vec: number[]): string {
