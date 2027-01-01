@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
 import { assertSafeExternalUrl, safeFetch } from '../security/ssrfGuard.ts';
+import { classifyManifestKind, detectLanguage } from './fileMetadata.ts';
 import type { CollectedFile, ManifestFile, SkippedBreakdown } from '../types.ts';
 
 export interface ParsedGitHubRepo {
@@ -36,14 +36,6 @@ const SCANNABLE_EXT_RE =
 const MANIFEST_RE =
   /(^|\/)(package\.json|requirements\.txt|pyproject\.toml)$/i;
 
-function classifyManifestKind(p: string): ManifestFile['kind'] | null {
-  const base = path.posix.basename(p).toLowerCase();
-  if (base === 'package.json') return 'package.json';
-  if (base === 'requirements.txt') return 'requirements.txt';
-  if (base === 'pyproject.toml') return 'pyproject.toml';
-  return null;
-}
-
 export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubRepo | null {
   const trimmed = rawUrl.trim();
   const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -67,58 +59,6 @@ export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubRepo | null {
     ref = decodeURIComponent(segments[3]);
   }
   return { owner, repo, ref };
-}
-
-function detectLanguage(filePath: string): string {
-  const ext = path.posix.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.ts':
-    case '.mts':
-    case '.cts':
-      return 'typescript';
-    case '.tsx':
-      return 'tsx';
-    case '.js':
-    case '.mjs':
-    case '.cjs':
-      return 'javascript';
-    case '.jsx':
-      return 'jsx';
-    case '.py':
-      return 'python';
-    case '.sql':
-      return 'sql';
-    case '.go':
-      return 'go';
-    case '.rs':
-      return 'rust';
-    case '.java':
-      return 'java';
-    case '.rb':
-      return 'ruby';
-    case '.php':
-      return 'php';
-    case '.json':
-      return 'json';
-    case '.yaml':
-    case '.yml':
-      return 'yaml';
-    case '.toml':
-      return 'toml';
-    case '.html':
-    case '.htm':
-      return 'html';
-    case '.css':
-    case '.scss':
-      return 'css';
-    case '.md':
-      return 'markdown';
-    case '.prisma':
-      return 'prisma';
-    default:
-      if (/(^|\/)\.env(\.|$)/i.test(filePath)) return 'dotenv';
-      return 'text';
-  }
 }
 
 function isScannableCodePath(p: string): boolean {

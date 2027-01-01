@@ -150,7 +150,7 @@ const RULES: InternalRule[] = [
     fixEstimateUsd: 95,
     weight: 84,
     description: 'Detects template literals or string concatenation embedding variables into SQL statements.',
-    pattern: /`(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b[^`]*\$\{[^}]+\}/i,
+    pattern: /`(?:\bSELECT\b[^`]*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[A-Za-z_"`\[]\S*\s+SET\b|\bDELETE\s+FROM\b)[^`]*\$\{[^}]+\}/i,
     summary: () =>
       'A variable is inserted directly into a SQL command string. If that input comes from a user, an attacker could manipulate the query to read or wipe your database.',
     buildPrompt: (path, line, snippet) =>

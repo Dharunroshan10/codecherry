@@ -118,15 +118,8 @@ export const BILLING_PLANS: Record<PlanKey, BillingPlanSpec> = {
   },
 };
 
-export const ORDER_PLAN_KEYS: readonly PurchasablePlanKey[] = ['launch_pass', 'topup_pack'];
-export const SUBSCRIPTION_PLAN_KEYS: readonly PurchasablePlanKey[] = ['pro_monthly'];
-
 export function isPurchasableOrderPlan(key: string): key is 'launch_pass' | 'topup_pack' {
   return key === 'launch_pass' || key === 'topup_pack';
-}
-
-export function isSubscriptionPlan(key: string): key is 'pro_monthly' {
-  return key === 'pro_monthly';
 }
 
 export function getBillingPlan(key: string): BillingPlanSpec | null {

@@ -13,6 +13,7 @@ import {
   fetchPersistedAudits,
   fetchWalletSummary,
   mapReportToScanSummary,
+  runVerifyLoop,
   startServerAuditUpload,
   startServerRescan,
   startWorkspaceSelfAudit,
@@ -40,6 +41,7 @@ import type {
   ScanSession,
   ScannableFile,
   SecurityFinding,
+  VerificationLoopReport,
   WorkspaceMode,
 } from './types/audit';
 import { AdminMarginsView } from './components/AdminMarginsView';
@@ -198,6 +200,25 @@ export function App() {
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [engineOnline, setEngineOnline] = useState(false);
   const [rescanning, setRescanning] = useState(false);
+  const [verifyingLoop, setVerifyingLoop] = useState(false);
+  const [verifyLoopsBySession, setVerifyLoopsBySession] = useState<
+    Record<string, VerificationLoopReport>
+  >({});
+  const [verifyLoopErrorsBySession, setVerifyLoopErrorsBySession] = useState<
+    Record<string, string>
+  >({});
+  const scanSourcesRef = useRef<
+    Record<
+      string,
+      {
+        files?: Array<{ path: string; content: string }>;
+        repoUrl?: string;
+        gitRef?: string;
+        selectedPaths?: string[];
+        sourceLabel?: string;
+      }
+    >
+  >({});
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [githubStatus, setGithubStatus] = useState<GitHubStatusResponse | null>(null);
   const [githubStatusLoading, setGithubStatusLoading] = useState(false);
@@ -531,6 +552,10 @@ export function App() {
         messages: [userMsg],
       });
     }
+    scanSourcesRef.current[sessionId] = {
+      files: files.slice(0, 100).map((f) => ({ path: f.path, content: f.content })),
+      sourceLabel: label,
+    };
 
     // Prefer real backend AI + AST + SAST streaming engine (works on Vercel & local Express)
     try {
@@ -710,6 +735,55 @@ export function App() {
     }
   }
 
+  async function handleRunVerifyLoop() {
+    if (!activeSession?.scan || verifyingLoop) return;
+    const sessionId = activeSession.id;
+    const scan = activeSession.scan;
+    const cachedSource = scanSourcesRef.current[sessionId];
+    const fallbackRepoUrl =
+      scan.repoId && scan.repoId.startsWith('github.com/')
+        ? `https://${scan.repoId}`
+        : undefined;
+
+    if (!cachedSource?.files?.length && !cachedSource?.repoUrl && !fallbackRepoUrl && !scan.auditId) {
+      setVerifyLoopErrorsBySession((prev) => ({
+        ...prev,
+        [sessionId]: 'Re-upload this folder or re-scan the repository once to run the live verification loop.',
+      }));
+      setMode('report');
+      return;
+    }
+
+    setVerifyingLoop(true);
+    setVerifyLoopErrorsBySession((prev) => {
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+
+    try {
+      const loopResult = await runVerifyLoop({
+        auditId: scan.auditId ?? null,
+        files: cachedSource?.files,
+        repoUrl: cachedSource?.repoUrl ?? fallbackRepoUrl,
+        gitRef: cachedSource?.gitRef ?? (scan.commitSha && scan.commitSha !== 'local' ? scan.commitSha : undefined),
+        selectedPaths: cachedSource?.selectedPaths,
+        sourceLabel: cachedSource?.sourceLabel ?? scan.sourceLabel,
+        maxIterations: 3,
+      });
+      setVerifyLoopsBySession((prev) => ({ ...prev, [sessionId]: loopResult }));
+      setMode('report');
+    } catch (err) {
+      setVerifyLoopErrorsBySession((prev) => ({
+        ...prev,
+        [sessionId]: err instanceof Error ? err.message : 'Verification loop failed.',
+      }));
+      setMode('report');
+    } finally {
+      setVerifyingLoop(false);
+    }
+  }
+
   async function runGitHubScan(payload: RepoSubmitPayload | string) {
     const repoUrl = typeof payload === 'string' ? payload : payload.repoUrl;
     const gitRef = typeof payload === 'string' ? undefined : payload.gitRef;
@@ -747,6 +821,12 @@ export function App() {
       scan: null,
       messages: [userMsg],
     });
+    scanSourcesRef.current[sessionId] = {
+      repoUrl,
+      gitRef,
+      selectedPaths: hasSelectiveFiles ? selectedPaths : undefined,
+      sourceLabel: label,
+    };
 
     const startedAt = Date.now();
     try {
@@ -1472,6 +1552,10 @@ export function App() {
             }
             onRescan={(id) => void runRescan(id)}
             rescanning={rescanning}
+            verifyLoopReport={activeSession ? (verifyLoopsBySession[activeSession.id] ?? null) : null}
+            verifyLoopError={activeSession ? (verifyLoopErrorsBySession[activeSession.id] ?? null) : null}
+            verifyingLoop={verifyingLoop}
+            onRunVerifyLoop={() => void handleRunVerifyLoop()}
           />
         ) : !activeSession ? (
           <EmptyState
@@ -1510,6 +1594,8 @@ export function App() {
               onDismissFinding={handleDismissFinding}
               onRescan={(id) => void runRescan(id)}
               rescanning={rescanning}
+              onRunVerifyLoop={() => void handleRunVerifyLoop()}
+              verifyingLoop={verifyingLoop}
             />
             <div className="chat-dock">
               <div className="chat-dock__inner">

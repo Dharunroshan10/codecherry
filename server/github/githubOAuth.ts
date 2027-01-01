@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getSharedWalletPgPool } from '../billing/walletStore.ts';
+import { parseCookies } from '../security/cookies.ts';
 import { assertSafeExternalUrl, safeFetch } from '../security/ssrfGuard.ts';
 
 export interface GitHubConnectedAccount {
@@ -122,23 +123,6 @@ export function resolveRequestOrigin(req: IncomingMessage): string {
 
 export function getGitHubOAuthCallbackUrl(req: IncomingMessage): string {
   return `${resolveRequestOrigin(req)}/api/github/callback`;
-}
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    try {
-      out[k] = decodeURIComponent(v);
-    } catch {
-      out[k] = v;
-    }
-  }
-  return out;
 }
 
 function appendSetCookie(res: ServerResponse, cookieValue: string): void {

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   FileCode2,
+  FlaskConical,
   GitFork,
   RefreshCw,
   ShieldAlert,
@@ -18,6 +19,8 @@ interface ScorecardSummaryProps {
   onOpenReport?: () => void;
   onRescan?: () => void;
   rescanning?: boolean;
+  onRunVerifyLoop?: () => void;
+  verifyingLoop?: boolean;
   onJumpToFinding?: (finding: SecurityFinding) => void;
 }
 
@@ -26,6 +29,8 @@ export function ScorecardSummary({
   onOpenReport,
   onRescan,
   rescanning = false,
+  onRunVerifyLoop,
+  verifyingLoop = false,
   onJumpToFinding,
 }: ScorecardSummaryProps) {
   const [copiedAll, setCopiedAll] = useState(false);
@@ -85,6 +90,18 @@ export function ScorecardSummary({
         </div>
 
         <div className="summary-card__actions">
+          {onRunVerifyLoop && scan.sourceKind !== 'url' && (
+            <button
+              type="button"
+              className="copy-btn copy-btn--ghost"
+              onClick={onRunVerifyLoop}
+              disabled={verifyingLoop}
+              title="Run multi-iteration verification & patch-rescan loop to prove findings are real and deterministic"
+            >
+              <FlaskConical size={13} strokeWidth={1.8} aria-hidden="true" />
+              <span>{verifyingLoop ? 'Testing Loop...' : 'Run Test Loop'}</span>
+            </button>
+          )}
           {onRescan && scan.auditId && (
             <button
               type="button"

@@ -338,6 +338,8 @@ interface ChatThreadProps {
   onDismissFinding?: (auditId: string | undefined, finding: SecurityFinding, reason: string) => Promise<void> | void;
   onRescan?: (auditId: string) => void;
   rescanning?: boolean;
+  onRunVerifyLoop?: () => void;
+  verifyingLoop?: boolean;
 }
 
 export function ChatThread({
@@ -349,6 +351,8 @@ export function ChatThread({
   onDismissFinding,
   onRescan,
   rescanning = false,
+  onRunVerifyLoop,
+  verifyingLoop = false,
 }: ChatThreadProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -429,6 +433,8 @@ export function ChatThread({
                           : undefined
                       }
                       rescanning={rescanning}
+                      onRunVerifyLoop={onRunVerifyLoop}
+                      verifyingLoop={verifyingLoop}
                       onJumpToFinding={handleJumpToFinding}
                     />
                     {msg.scan.findings.length > 0 && (

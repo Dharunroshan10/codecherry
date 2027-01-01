@@ -11,6 +11,7 @@ import {
   isAdminUser,
 } from '../server/billing/razorpayService.ts';
 import { defaultWalletStore } from '../server/billing/walletStore.ts';
+import { parseCookies } from '../server/security/cookies.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
 
 const CreateOrderSchema = z.object({
@@ -25,23 +26,6 @@ const PrepayTopUpSchema = z.object({
 
 const SESSION_COOKIE_FALLBACK = 'cc_anon_uid';
 const MAX_BODY_BYTES = 1_000_000;
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    try {
-      out[key] = decodeURIComponent(val);
-    } catch {
-      out[key] = val;
-    }
-  }
-  return out;
-}
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');

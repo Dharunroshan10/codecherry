@@ -76,6 +76,12 @@ function createBetterAuth() {
         maxAge: 5 * 60,
       },
     },
+    rateLimit: {
+      enabled: process.env.NODE_ENV === 'production',
+      storage: 'memory',
+      window: 60,
+      max: 30,
+    },
   });
 }
 

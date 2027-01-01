@@ -95,9 +95,12 @@ const SAST_RULES: SastRule[] = [
     category: 'Injection',
     title: 'SQL query built via string interpolation or concatenation',
     fixEstimateUsd: 110,
-    pattern: /(?:SELECT|INSERT|UPDATE|DELETE)\b[^;]*(?:\$\{|"\s*\+|'\s*\+|\+\s*req\.|f['"]SELECT|f['"]INSERT|f['"]UPDATE|f['"]DELETE|\.format\s*\()/i,
-    guard: (_c, line, _p, tainted) =>
-      !/\$[1-9]/.test(line) && (lineHasTaint(line, tainted) || /\$\{/.test(line) || /f['"]/.test(line)),
+    pattern: /(?:\bSELECT\b[^;\n]*?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[A-Za-z_"`\[]\S*\s+SET\b|\bDELETE\s+FROM\b)[^;]*(?:\$\{|"\s*\+|'\s*\+|\+\s*req\.|f['"](?:SELECT|INSERT|UPDATE|DELETE)\b|\.format\s*\()/i,
+    guard: (_c, line, _p, tainted) => {
+      if (/(?:description|summary|evidence|title|fixPrompt)\s*:/i.test(line)) return false;
+      if (/kind\s*:\s*['"](?:del|add|ctx)['"]/i.test(line)) return false;
+      return !/\$[1-9]/.test(line) && (lineHasTaint(line, tainted) || /\$\{/.test(line) || /f['"]/.test(line));
+    },
     summary: 'User input or dynamic variables are spliced directly into raw SQL text. An attacker can manipulate the query to dump, modify, or delete entire tables.',
   },
   {
@@ -202,7 +205,10 @@ const SAST_RULES: SastRule[] = [
     title: 'Overly permissive CORS configuration exposes API cross-origin',
     fixEstimateUsd: 55,
     pattern: /(?:Access-Control-Allow-Origin['"]?\s*[:=]\s*['"]\*['"]|origin\s*:\s*(?:['"]\*['"]|true))/i,
-    guard: (content, line) => /credentials\s*:\s*true|Access-Control-Allow-Credentials/i.test(content) || /\*/.test(line),
+    guard: (content, line) => {
+      if (/(?:description|summary|evidence|title|fixPrompt)\s*:/i.test(line)) return false;
+      return /credentials\s*:\s*true|Access-Control-Allow-Credentials/i.test(content) || /\*/.test(line);
+    },
     summary: 'Wildcard or reflected CORS origins allow any website to call your endpoints from a visitor’s browser. Restrict origins to an explicit allowlist.',
   },
   {
@@ -223,9 +229,13 @@ const SAST_RULES: SastRule[] = [
     title: 'No visible rate limiting on login or password-reset flow',
     fixEstimateUsd: 75,
     fileFilter: /(login|signin|sign-in|auth|signup|register|reset[-_]?password)/i,
-    pattern: /(?:signInWithPassword|\/login|\/signin|type=['"]password['"])/i,
-    guard: (content) =>
-      !/rate[-_]?limit|throttle|turnstile|recaptcha|hcaptcha|captcha|maxAttempts|limiter/i.test(content),
+    pattern: /(?:signInWithPassword|\/login\b|\/signin\b|type=['"]password['"])/i,
+    guard: (content, line, filePath) => {
+      if (/^\s*(?:import|export)\b/.test(line)) return false;
+      if (/https?:\/\/(?:github\.com|accounts\.google\.com|appleid\.apple\.com)\//i.test(line)) return false;
+      if (/type=['"]password['"]/i.test(line) && /\.(?:tsx|jsx|html)$/i.test(filePath)) return false;
+      return !/rate[-_]?limit|throttle|turnstile|recaptcha|hcaptcha|captcha|maxAttempts|limiter/i.test(content);
+    },
     summary: 'Authentication flows without rate limiting let bots brute-force passwords or spam password reset emails unchecked.',
   },
   {
@@ -246,7 +256,9 @@ const SAST_RULES: SastRule[] = [
     title: 'Hardcoded password or credential literal in code',
     fixEstimateUsd: 60,
     pattern: /(?:password|passwd|db_pass|admin_pass|jwt_secret)\s*[:=]\s*['"`][^'"`]{8,}['"`]/i,
-    guard: (_c, line) => !/(?:process\.env|import\.meta\.env|example|placeholder|changeme|your[-_]|type\s*=|label|input)/i.test(line),
+    guard: (_c, line, filePath) =>
+      !/(?:__tests__|\.(?:test|spec)\.[a-z]+$)/i.test(filePath) &&
+      !/(?:process\.env|import\.meta\.env|example|placeholder|changeme|your[-_]|type\s*=|label|input)/i.test(line),
     summary: 'A literal password or signing secret is hardcoded in source code instead of being injected via a secret manager or environment variable.',
   },
   {
@@ -383,7 +395,9 @@ const SAST_RULES: SastRule[] = [
     title: 'Plain HTTP URL used for external API or resource',
     fixEstimateUsd: 25,
     pattern: /['"`]http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[a-zA-Z0-9.-]+/,
-    guard: (_c, line) => !/xmlns|w3\.org|schemas\.|example\.com|json-schema\.org/i.test(line),
+    guard: (_c, line, filePath) =>
+      !/(?:__tests__|\.(?:test|spec)\.[a-z]+$)/i.test(filePath) &&
+      !/xmlns|w3\.org|schemas\.|example\.com|json-schema\.org/i.test(line),
     summary: 'External requests over plain http:// can be intercepted or tampered with on untrusted networks. Switch to https://.',
   },
 ];

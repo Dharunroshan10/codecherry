@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
+import { classifyManifestKind, detectLanguage } from './fileMetadata.ts';
 import type { CollectedFile, ManifestFile, SkippedBreakdown } from '../types.ts';
+
+export { classifyManifestKind, detectLanguage };
 
 export const MAX_FILE_BYTES = 512 * 1024; // 500 KB
 export const DEFAULT_MAX_FILES = 2_500;
@@ -69,65 +72,6 @@ const SCANNABLE_EXTS = new Set([
   '.html', '.htm', '.css', '.scss', '.vue', '.svelte', '.astro',
   '.sh', '.bash', '.zsh', '.prisma', '.graphql', '.gql', '.tf', '.hcl',
 ]);
-
-export function detectLanguage(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  const base = path.posix.basename(lower);
-  if (base === 'dockerfile' || base.startsWith('dockerfile.')) return 'dockerfile';
-  if (base === '.env' || base.startsWith('.env.')) return 'env';
-  const ext = path.posix.extname(lower);
-  switch (ext) {
-    case '.ts':
-    case '.mts':
-    case '.cts':
-      return 'typescript';
-    case '.tsx':
-      return 'tsx';
-    case '.js':
-    case '.mjs':
-    case '.cjs':
-      return 'javascript';
-    case '.jsx':
-      return 'jsx';
-    case '.py':
-      return 'python';
-    case '.sql':
-      return 'sql';
-    case '.json':
-      return 'json';
-    case '.yml':
-    case '.yaml':
-      return 'yaml';
-    case '.toml':
-      return 'toml';
-    case '.go':
-      return 'go';
-    case '.rs':
-      return 'rust';
-    case '.java':
-      return 'java';
-    case '.php':
-      return 'php';
-    case '.rb':
-      return 'ruby';
-    case '.html':
-    case '.htm':
-      return 'html';
-    case '.css':
-    case '.scss':
-      return 'css';
-    case '.sh':
-    case '.bash':
-      return 'shell';
-    case '.prisma':
-      return 'prisma';
-    case '.graphql':
-    case '.gql':
-      return 'graphql';
-    default:
-      return 'text';
-  }
-}
 
 export function isScannableFileName(relPath: string): boolean {
   const base = path.posix.basename(relPath).toLowerCase();

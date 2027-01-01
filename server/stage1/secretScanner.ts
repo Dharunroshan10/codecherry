@@ -212,12 +212,20 @@ export function scanFileForSecrets(
 
     // 2. Pattern-based secret rules
     let matchedRule = false;
+    const isTestFile = /(?:__tests__|\.(?:test|spec)\.[a-z]+$)/i.test(filePath);
     for (const rule of SECRET_RULES) {
       const match = rawLine.match(rule.pattern);
       if (!match) continue;
       if (isPlaceholderValue(match[0])) continue;
       // Avoid matching test assertions for fake/redacted strings
       if (/\b(?:example|mock|fake|redacted)\b/i.test(rawLine) && rule.id !== 'secret-private-key-pem') continue;
+      if (
+        isTestFile &&
+        rule.id === 'secret-database-uri' &&
+        /(?:\.internal\b|\.local\b|\.test\b|DummyKey|TestToken|TestSecret)/i.test(rawLine)
+      ) {
+        continue;
+      }
 
       const key = `${rule.id}:${i}`;
       if (seenPerLine.has(key)) continue;

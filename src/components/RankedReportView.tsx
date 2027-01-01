@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   FolderOpen,
   Layers,
@@ -12,6 +14,7 @@ import type {
   SecurityFinding,
   SemanticStackName,
   SeverityLevel,
+  VerificationLoopReport,
 } from '../types/audit';
 import { FindingCard } from './FindingCard';
 import { MermaidArchitectureView } from './MermaidArchitectureView';
@@ -35,6 +38,10 @@ interface RankedReportViewProps {
   onDismissFinding?: (finding: SecurityFinding, reason: string) => Promise<void> | void;
   onRescan?: (auditId: string) => void;
   rescanning?: boolean;
+  verifyLoopReport?: VerificationLoopReport | null;
+  verifyLoopError?: string | null;
+  verifyingLoop?: boolean;
+  onRunVerifyLoop?: () => void;
 }
 
 export function RankedReportView({
@@ -45,6 +52,10 @@ export function RankedReportView({
   onDismissFinding,
   onRescan,
   rescanning = false,
+  verifyLoopReport = null,
+  verifyLoopError = null,
+  verifyingLoop = false,
+  onRunVerifyLoop,
 }: RankedReportViewProps) {
   const [filter, setFilter] = useState<FilterKind>('ALL');
   const [query, setQuery] = useState('');
@@ -135,11 +146,118 @@ export function RankedReportView({
           scan={scan}
           onRescan={onRescan && scan.auditId ? () => onRescan(scan.auditId!) : undefined}
           rescanning={rescanning}
+          onRunVerifyLoop={onRunVerifyLoop}
+          verifyingLoop={verifyingLoop}
           onJumpToFinding={(finding) => {
             const el = document.getElementById(`report-finding-${finding.id}`);
             el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }}
         />
+
+        {/* Local Closed-Loop Verification Panel */}
+        {verifyLoopError && (
+          <section className="verify-loop-panel verify-loop-panel--err" aria-label="Verification Loop Error">
+            <div className="verify-loop-panel__head">
+              <div className="verify-loop-panel__title">
+                <AlertTriangle size={14} style={{ color: 'var(--accent-red)' }} aria-hidden="true" />
+                <span>Verification Loop could not run</span>
+              </div>
+            </div>
+            <p className="verify-loop-panel__sub">{verifyLoopError}</p>
+          </section>
+        )}
+
+        {verifyLoopReport && (
+          <section
+            className={`verify-loop-panel ${verifyLoopReport.converged ? 'verify-loop-panel--ok' : 'verify-loop-panel--err'}`}
+            aria-label="Accurate Verification Loop Results"
+          >
+            <div className="verify-loop-panel__head">
+              <div className="verify-loop-panel__title">
+                {verifyLoopReport.converged ? (
+                  <CheckCircle2 size={15} style={{ color: 'var(--accent-green)' }} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={15} style={{ color: 'var(--accent-red)' }} aria-hidden="true" />
+                )}
+                <span>
+                  Closed-Loop Verification ·{' '}
+                  {verifyLoopReport.converged
+                    ? 'Converged (100% Deterministic)'
+                    : 'Needs Review'}
+                </span>
+              </div>
+              <span className="verify-loop-panel__hash">
+                Hash {verifyLoopReport.stabilityCheck.pass1Hash} = {verifyLoopReport.stabilityCheck.pass2Hash}
+              </span>
+            </div>
+
+            <div className="verify-loop-metrics">
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">Loop Passes</span>
+                <strong className="verify-loop-metric__val">{verifyLoopReport.iterationsExecuted}</strong>
+              </div>
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">Score Trajectory</span>
+                <strong className="verify-loop-metric__val">
+                  {verifyLoopReport.initialScore} → {verifyLoopReport.projectedScoreAfterFixes}/100
+                </strong>
+              </div>
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">Verified Auto-Fixes</span>
+                <strong className="verify-loop-metric__val">{verifyLoopReport.autoFixedAndVerifiedCount}</strong>
+              </div>
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">False Positives Refuted</span>
+                <strong className="verify-loop-metric__val">{verifyLoopReport.refutedFalsePositiveCount}</strong>
+              </div>
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">Manual Review</span>
+                <strong className="verify-loop-metric__val">{verifyLoopReport.manualFixRequiredCount}</strong>
+              </div>
+              <div className="verify-loop-metric">
+                <span className="verify-loop-metric__label">Regressions</span>
+                <strong className="verify-loop-metric__val">{verifyLoopReport.regressionsIntroduced}</strong>
+              </div>
+            </div>
+
+            <div className="verify-loop-steps">
+              {verifyLoopReport.iterationLogs.map((step) => (
+                <div key={`${step.iteration}-${step.phase}`} className="verify-loop-step">
+                  <span className="verify-loop-step__tag">
+                    Pass {step.iteration} · {step.phase.replace(/_/g, ' ')}
+                  </span>
+                  <span className="verify-loop-step__text">{step.summary}</span>
+                </div>
+              ))}
+            </div>
+
+            {verifyLoopReport.findingProofs.length > 0 && (
+              <div className="verify-loop-proofs">
+                {verifyLoopReport.findingProofs.slice(0, 10).map((proof) => (
+                  <div key={`${proof.fingerprint}-${proof.line}`} className="verify-loop-proof">
+                    <span
+                      className={`verify-loop-proof__badge ${
+                        proof.status === 'VERIFIED_FIX_PASSES_RESCAN' || proof.status === 'REFUTED_FALSE_POSITIVE'
+                          ? 'verify-loop-proof__badge--pass'
+                          : 'verify-loop-proof__badge--manual'
+                      }`}
+                    >
+                      {proof.status === 'VERIFIED_FIX_PASSES_RESCAN'
+                        ? `Pass #${proof.iterationVerified} Fixed & Verified`
+                        : proof.status === 'REFUTED_FALSE_POSITIVE'
+                          ? 'Refuted False Positive'
+                          : 'Confirmed · Manual Fix'}
+                    </span>
+                    <span className="verify-loop-proof__loc">
+                      {proof.file}:{proof.line}
+                    </span>
+                    <span className="verify-loop-proof__note">{proof.proofNote}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Signed Security Trust Certificate Strip */}
         {cert && (

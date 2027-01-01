@@ -74,6 +74,7 @@ import { createRateLimiter } from './security/rateLimiter.ts';
 import { assertSafeExternalUrl } from './security/ssrfGuard.ts';
 import { renderTrustBadgeSvg } from './security/trustCertificate.ts';
 import { verifyVaccinePatch } from './vaccine/vaccineEngine.ts';
+import { runVerificationLoop } from './vaccine/verifyLoop.ts';
 import { sendSseEvent, verifyBillingHmac, verifyTurnstileToken } from './security/webhookAuth.ts';
 import { LlmGateway } from './stage4/llmGateway.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from './stage4/llmRouter.ts';
@@ -488,7 +489,7 @@ export function createApp(options?: {
       .optional(),
   });
 
-  app.post('/api/analyze', requireAuthMiddleware, async (req: Request, res: Response) => {
+  app.post('/api/analyze', requireAuthMiddleware, auditLimiter, async (req: Request, res: Response) => {
     const userId = getRequestUser(req).id;
     const parsed = LiveAnalyzeSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -590,7 +591,7 @@ export function createApp(options?: {
     });
   });
 
-  app.get('/api/github/connect', requireAuthMiddleware, (req: Request, res: Response) => {
+  app.get('/api/github/connect', requireAuthMiddleware, auditLimiter, (req: Request, res: Response) => {
     beginGitHubOAuthRedirect(req, res);
   });
 
@@ -1353,6 +1354,62 @@ export function createApp(options?: {
   };
   app.post('/api/audits/:id/chat', requireAuthMiddleware, chatLimiter, handleChat);
   app.post('/api/audit/:id/chat', requireAuthMiddleware, chatLimiter, handleChat);
+
+  // ---- Closed-Loop Deterministic Verification Engine (`POST /api/verify-loop`) ----
+  const VerifyLoopSchema = z.object({
+    auditId: z.string().max(128).optional().nullable(),
+    repoUrl: z.string().max(400).optional(),
+    gitRef: z.string().max(120).optional(),
+    selectedPaths: z.array(z.string().min(1).max(300)).max(200).optional(),
+    sourceLabel: z.string().max(180).optional(),
+    maxIterations: z.number().int().min(1).max(5).optional(),
+    targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
+    files: z
+      .array(
+        z.object({
+          path: z.string().min(1).max(300),
+          content: z.string().max(260_000),
+        }),
+      )
+      .max(120)
+      .optional(),
+  });
+
+  app.post('/api/verify-loop', requireAuthMiddleware, auditLimiter, async (req: Request, res: Response, next: express.NextFunction) => {
+    try {
+      const userId = getRequestUser(req).id;
+      const parsed = VerifyLoopSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verify-loop payload.' });
+        return;
+      }
+
+      let repoUrl = parsed.data.repoUrl;
+      let sourceLabel = parsed.data.sourceLabel;
+      if (!parsed.data.files?.length && !repoUrl && parsed.data.auditId) {
+        const storedReport = requireAuditOwner(db, parsed.data.auditId, userId);
+        if (storedReport.repoId.startsWith('github.com/')) {
+          repoUrl = `https://${storedReport.repoId}`;
+          sourceLabel = sourceLabel || storedReport.sourceLabel;
+        }
+      }
+
+      const ghConn = repoUrl ? await getUserGitHubConnection(req, userId) : null;
+      const result = await runVerificationLoop({
+        files: parsed.data.files,
+        repoUrl,
+        gitRef: parsed.data.gitRef,
+        githubToken: ghConn?.token ?? null,
+        selectedPaths: parsed.data.selectedPaths,
+        sourceLabel,
+        maxIterations: parsed.data.maxIterations,
+        targetTool: parsed.data.targetTool,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // ---- Idempotent Billing Webhook (HMAC-verified, external_payment_id unique) ----
   app.post('/api/webhooks/billing', async (req: Request & { rawBody?: string }, res: Response) => {

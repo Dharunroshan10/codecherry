@@ -13,6 +13,7 @@ import { buildWholeCodebaseGraph, classifySemanticStack, computeFindingRiskScore
 import { runPass3Synthesis } from '../server/stage4/pass3Synthesis.ts';
 import { runDeterministicNegativeControlVerifier } from '../server/stage4/specialistPipeline.ts';
 import { attachVerifiedVaccinePatches } from '../server/vaccine/vaccineEngine.ts';
+import { runVerificationLoop } from '../server/vaccine/verifyLoop.ts';
 import type { CodeEdge, CodeSymbol, CollectedFile, SeverityLevel } from '../server/types.ts';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage', 'vendor', '.codecherry-data']);
@@ -112,23 +113,60 @@ function toSarif(targetDir: string, findings: ReturnType<typeof runPass3Synthesi
   };
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0];
   if (!cmd || cmd === '--help' || cmd === '-h') {
     console.log(
-      'Usage: codecherry scan [dir] [--json] [--sarif] [--fail-on critical|high|medium] [--vaccine]',
+      'Usage:\n  codecherry scan [dir] [--json] [--sarif] [--fail-on critical|high|medium] [--vaccine]\n  codecherry verify [dir] [--iterations 3] [--json]',
     );
     process.exit(0);
   }
-  if (cmd !== 'scan') {
-    console.error(`Unknown command "${cmd}". Expected "scan".`);
+  if (cmd !== 'scan' && cmd !== 'verify') {
+    console.error(`Unknown command "${cmd}". Expected "scan" or "verify".`);
     process.exit(1);
   }
 
   const targetArg = args[1] && !args[1].startsWith('--') ? args[1] : '.';
   const targetDir = path.resolve(targetArg);
   const outJson = args.includes('--json');
+
+  if (cmd === 'verify') {
+    const iterIdx = args.indexOf('--iterations');
+    const maxIterations = iterIdx >= 0 ? Math.max(1, Math.min(5, Number(args[iterIdx + 1]) || 3)) : 3;
+    let files = collectLocalFiles(targetDir);
+    const roePolicy = loadRoePolicyFromFiles(files);
+    if (roePolicy.excludedPaths.length > 0) {
+      files = files.filter((f) => isPathAllowedByRoe(f.path, roePolicy));
+    }
+    const loopReport = await runVerificationLoop({
+      files: files.map((f) => ({ path: f.path, content: f.content })),
+      sourceLabel: path.basename(targetDir),
+      maxIterations,
+    });
+    if (outJson) {
+      console.log(JSON.stringify(loopReport, null, 2));
+    } else {
+      console.log(`\nCodeCherry Closed-Loop Verification — ${loopReport.sourceLabel}`);
+      console.log(
+        `Status: ${loopReport.converged ? 'CONVERGED (100% DETERMINISTIC)' : 'NEEDS REVIEW'} | Iterations: ${loopReport.iterationsExecuted} | Files: ${loopReport.filesTested}`,
+      );
+      console.log(
+        `Score: ${loopReport.initialScore}/100 -> Projected after verified fixes: ${loopReport.projectedScoreAfterFixes}/100`,
+      );
+      console.log(
+        `Confirmed Real: ${loopReport.confirmedRealCount} | Verified Auto-Fixes: ${loopReport.autoFixedAndVerifiedCount} | Manual Fixes Needed: ${loopReport.manualFixRequiredCount} | False Positives Refuted: ${loopReport.refutedFalsePositiveCount} | Regressions: ${loopReport.regressionsIntroduced}`,
+      );
+      console.log(
+        `Stability Hash Match: ${loopReport.stabilityCheck.deterministic ? 'PASS' : 'MISMATCH'} (${loopReport.stabilityCheck.pass1Hash})`,
+      );
+      for (const step of loopReport.iterationLogs) {
+        console.log(`  [Pass ${step.iteration} · ${step.phase}] ${step.summary}`);
+      }
+    }
+    process.exit(loopReport.converged ? 0 : 1);
+  }
+
   const outSarif = args.includes('--sarif');
   const includeVaccine = args.includes('--vaccine') || true;
   const failOnIdx = args.indexOf('--fail-on');
@@ -249,4 +287,4 @@ function main() {
   }
 }
 
-main();
+void main();

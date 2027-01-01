@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
+import { classifyManifestKind, detectLanguage } from '../ingestion/fileMetadata.ts';
 import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
 import { scrubSecrets } from '../security/logScrubber.ts';
 import {
@@ -66,66 +66,6 @@ export interface LiveAnalyzeInput {
   /** When true, enforces paid Layer 2 AI credits and throws InsufficientCreditsError (402) if unavailable. */
   requirePaidAi?: boolean;
   idempotencyKey?: string;
-}
-
-function classifyManifestKind(p: string): ManifestFile['kind'] | null {
-  const base = path.posix.basename(p).toLowerCase();
-  if (base === 'package.json') return 'package.json';
-  if (base === 'requirements.txt') return 'requirements.txt';
-  if (base === 'pyproject.toml') return 'pyproject.toml';
-  return null;
-}
-
-function detectLanguage(filePath: string): string {
-  const ext = path.posix.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.ts':
-    case '.mts':
-    case '.cts':
-      return 'typescript';
-    case '.tsx':
-      return 'tsx';
-    case '.js':
-    case '.mjs':
-    case '.cjs':
-      return 'javascript';
-    case '.jsx':
-      return 'jsx';
-    case '.py':
-      return 'python';
-    case '.sql':
-      return 'sql';
-    case '.go':
-      return 'go';
-    case '.rs':
-      return 'rust';
-    case '.java':
-      return 'java';
-    case '.rb':
-      return 'ruby';
-    case '.php':
-      return 'php';
-    case '.json':
-      return 'json';
-    case '.yaml':
-    case '.yml':
-      return 'yaml';
-    case '.toml':
-      return 'toml';
-    case '.html':
-    case '.htm':
-      return 'html';
-    case '.css':
-    case '.scss':
-      return 'css';
-    case '.md':
-      return 'markdown';
-    case '.prisma':
-      return 'prisma';
-    default:
-      if (/(^|\/)\.env(\.|$)/i.test(filePath)) return 'dotenv';
-      return 'text';
-  }
 }
 
 function emptySkipped(): SkippedBreakdown {

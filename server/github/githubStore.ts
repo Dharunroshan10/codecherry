@@ -251,7 +251,9 @@ export class GithubStore {
     };
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined) continue;
-      cols.push(`${map[k]} = ?`);
+      const col = Object.hasOwn(map, k) ? map[k] : undefined;
+      if (!col) continue;
+      cols.push(`${col} = ?`);
       vals.push(v as string | number | null);
     }
     cols.push('updated_at = ?');

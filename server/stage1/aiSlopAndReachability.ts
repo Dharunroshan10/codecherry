@@ -29,7 +29,7 @@ function buildCtx(lines: string[], idx: number): CodeContextLine[] {
 }
 
 function isTestOrConfigFile(filePath: string): boolean {
-  return /(?:__tests__|\.(?:test|spec)\.[a-z]+$|vite\.config|tsconfig|eslint|prettier|\.d\.ts$)/i.test(
+  return /(?:__tests__|\.(?:test|spec)\.[a-z]+$|\.(?:md|txt|csv|log|lock)$|vite\.config|tsconfig|eslint|prettier|\.d\.ts$)/i.test(
     filePath,
   );
 }
@@ -69,13 +69,24 @@ export function scanForAiSlop(params: {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const trimmed = line.trim();
+      if (
+        !trimmed ||
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('/*') ||
+        trimmed.startsWith('*') ||
+        trimmed.startsWith('#') ||
+        trimmed.startsWith('--')
+      ) {
+        continue;
+      }
       if (!/\bcatch\b/.test(trimmed)) continue;
+      if (/(?:title|evidence|summary|description|fixPrompt)\s*:/.test(trimmed)) continue;
 
-      // Single-line empty catch: `catch {}` or `catch (err) {}`
-      let isEmptyCatch = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(trimmed);
+      // Single-line empty catch: `catch {}` or `catch (err) {}` (must be statement token, not string prose)
+      let isEmptyCatch = /(?:^|[}\s;])catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(trimmed);
 
       // Multi-line empty catch with nothing or only comments inside
-      if (!isEmptyCatch && /\bcatch\s*(?:\([^)]*\))?\s*\{\s*$/.test(trimmed)) {
+      if (!isEmptyCatch && /(?:^|[}\s;])catch\s*(?:\([^)]*\))?\s*\{\s*$/.test(trimmed)) {
         let j = i + 1;
         let hasCode = false;
         let hasComment = false;

@@ -321,3 +321,52 @@ export interface ScannableFile {
   path: string;
   content: string;
 }
+
+export interface VerificationLoopIterationLog {
+  iteration: number;
+  phase: 'initial_audit' | 'patch_and_rescan' | 'stability_check';
+  summary: string;
+  remainingFindings: number;
+  patchedCount: number;
+  regressions: number;
+  score: number;
+}
+
+export interface VerificationFindingProof {
+  id: string;
+  fingerprint: string;
+  ruleId: string;
+  severity: SeverityLevel;
+  file: string;
+  line: number;
+  title: string;
+  status: 'VERIFIED_FIX_PASSES_RESCAN' | 'CONFIRMED_NEEDS_MANUAL_FIX' | 'REFUTED_FALSE_POSITIVE';
+  iterationVerified: number | null;
+  proofNote: string;
+  unifiedDiff: string | null;
+}
+
+export interface VerificationLoopReport {
+  converged: boolean;
+  executedAt: string;
+  sourceLabel: string;
+  filesTested: number;
+  iterationsExecuted: number;
+  maxIterations: number;
+  initialScore: number;
+  projectedScoreAfterFixes: number;
+  initialCounts: Record<SeverityLevel, number>;
+  projectedCounts: Record<SeverityLevel, number>;
+  confirmedRealCount: number;
+  refutedFalsePositiveCount: number;
+  autoFixedAndVerifiedCount: number;
+  manualFixRequiredCount: number;
+  regressionsIntroduced: number;
+  stabilityCheck: {
+    deterministic: boolean;
+    pass1Hash: string;
+    pass2Hash: string;
+  };
+  iterationLogs: VerificationLoopIterationLog[];
+  findingProofs: VerificationFindingProof[];
+}

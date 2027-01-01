@@ -15,8 +15,10 @@ import {
   listConnectedGitHubRepos,
 } from '../server/github/githubOAuth.ts';
 import { runLiveAnalysisStream } from '../server/pipeline/liveAnalyzer.ts';
+import { parseCookies } from '../server/security/cookies.ts';
 import { scrubSecrets } from '../server/security/logScrubber.ts';
 import { renderTrustBadgeSvg } from '../server/security/trustCertificate.ts';
+import { runVerificationLoop } from '../server/vaccine/verifyLoop.ts';
 import { detectLlmConfig, resolveAllLlmProviders } from '../server/stage4/llmRouter.ts';
 import {
   extractRequestClientMeta,
@@ -87,25 +89,27 @@ const ActivityBodySchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
+const VerifyLoopBodySchema = z.object({
+  auditId: z.string().max(128).optional().nullable(),
+  repoUrl: z.string().max(400).optional(),
+  gitRef: z.string().max(120).optional(),
+  selectedPaths: z.array(z.string().min(1).max(300)).max(200).optional(),
+  sourceLabel: z.string().max(180).optional(),
+  maxIterations: z.number().int().min(1).max(5).optional(),
+  targetTool: z.enum(['cursor', 'lovable', 'bolt', 'replit']).default('cursor'),
+  files: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(300),
+        content: z.string().max(260_000),
+      }),
+    )
+    .max(120)
+    .optional(),
+});
+
 const SESSION_COOKIE_FALLBACK = 'cc_anon_uid';
 const MAX_REQUEST_BYTES = 4_200_000;
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    try {
-      out[key] = decodeURIComponent(val);
-    } catch {
-      out[key] = val;
-    }
-  }
-  return out;
-}
 
 function setSecurityHeaders(res: ServerResponse): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -492,6 +496,43 @@ export default async function handler(
         ...clientMeta,
       });
       sendJson(res, 200, reply);
+      return;
+    }
+
+    // 5b. Closed-Loop Deterministic Verification Engine (`POST /api/verify-loop`)
+    if (method === 'POST' && pathname === '/api/verify-loop') {
+      const { userId } = await resolveUserIdentity(req, res);
+      const rawBody = await readJsonBody(req);
+      const parsed = VerifyLoopBodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        sendJson(res, 400, {
+          error: parsed.error.issues[0]?.message || 'Invalid verification loop payload.',
+        });
+        return;
+      }
+
+      let repoUrl = parsed.data.repoUrl;
+      let sourceLabel = parsed.data.sourceLabel;
+      if (!parsed.data.files?.length && !repoUrl && parsed.data.auditId) {
+        const stored = await getServerlessAuditForUser(parsed.data.auditId, userId);
+        if (stored?.report.repoId.startsWith('github.com/')) {
+          repoUrl = `https://${stored.report.repoId}`;
+          sourceLabel = sourceLabel || stored.report.sourceLabel;
+        }
+      }
+
+      const ghConn = repoUrl ? await getUserGitHubConnection(req, userId) : null;
+      const result = await runVerificationLoop({
+        files: parsed.data.files,
+        repoUrl,
+        gitRef: parsed.data.gitRef,
+        githubToken: ghConn?.token ?? null,
+        selectedPaths: parsed.data.selectedPaths,
+        sourceLabel,
+        maxIterations: parsed.data.maxIterations,
+        targetTool: parsed.data.targetTool,
+      });
+      sendJson(res, 200, result);
       return;
     }
 

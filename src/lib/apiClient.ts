@@ -13,6 +13,7 @@ import type {
   SecurityFinding,
   SkippedBreakdown,
   TrustCertificate,
+  VerificationLoopReport,
   VerificationSummary,
 } from '../types/audit';
 
@@ -887,4 +888,25 @@ export async function askGroundedChat(
     grounded: boolean;
     unseenFilesRefused: string[];
   };
+}
+
+export async function runVerifyLoop(params: {
+  auditId?: string | null;
+  repoUrl?: string;
+  gitRef?: string;
+  selectedPaths?: string[];
+  sourceLabel?: string;
+  files?: Array<{ path: string; content: string }>;
+  maxIterations?: number;
+}): Promise<VerificationLoopReport> {
+  const res = await apiFetch('/api/verify-loop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as VerificationLoopReport & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Verification loop failed (HTTP ${res.status}).`);
+  }
+  return data;
 }

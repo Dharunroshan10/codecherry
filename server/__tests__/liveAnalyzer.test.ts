@@ -5,6 +5,7 @@ import { answerGroundedChatFromReport } from '../chat/groundedChat.ts';
 import { createApp } from '../index.ts';
 import { runLiveAnalysisStream } from '../pipeline/liveAnalyzer.ts';
 import { signAuthJwt } from '../security/authz.ts';
+import { runVerificationLoop } from '../vaccine/verifyLoop.ts';
 
 describe('Live AI Analyzer & Serverless Engine Suite', () => {
   it('analyzes multi-file project structure, AST graph, Mermaid, and real findings (zero-LLM safe)', async () => {
@@ -190,6 +191,140 @@ describe('Live AI Analyzer & Serverless Engine Suite', () => {
       if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
       if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
       if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+
+  it('suppresses false positives on crypto.update(), OAuth URLs, and docs while still catching real SQLi and empty catch{}', async () => {
+    const prevGemini = process.env.GOOGLE_API_KEY;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    try {
+      const { report } = await runLiveAnalysisStream({
+        userId: '55555555-5555-4555-8555-555555555555',
+        input: {
+          kind: 'folder',
+          sourceLabel: 'fp-regression',
+          depth: 'deep',
+          files: [
+            {
+              path: 'server/cryptoHelper.ts',
+              content:
+                "import crypto from 'node:crypto';\nexport function sign(secret: string, h: string, p: string) {\n  return crypto.createHmac('sha256', secret).update(`${h}.${p}`).digest('base64url');\n}\n",
+            },
+            {
+              path: 'server/github/oauthClient.ts',
+              content:
+                "export const authorizeUrl = new URL('https://github.com/login/oauth/authorize');\nexport const tokenUrl = 'https://github.com/login/oauth/access_token';\n",
+            },
+            {
+              path: 'src/components/LoginForm.tsx',
+              content:
+                "import { LoginDotMorphCanvas } from './LoginDotMorphCanvas';\nexport function LoginForm() {\n  return <div><LoginDotMorphCanvas /><input type=\"password\" /></div>;\n}\n",
+            },
+            {
+              path: 'README.md',
+              content: 'Detects empty `catch {}` blocks automatically.\n',
+            },
+            {
+              path: 'server/routes/realBug.ts',
+              content:
+                'export async function badQuery(req: any, db: any) {\n  try {\n    return db.query(`SELECT * FROM users WHERE id = ${req.query.id}`);\n  } catch {}\n}\n',
+            },
+          ],
+        },
+        emit: () => undefined,
+      });
+
+      const rules = new Set(report.findings.map((f) => `${f.file}:${f.ruleId}`));
+      assert.equal(rules.has('server/cryptoHelper.ts:sql-injection'), false);
+      assert.equal(rules.has('server/github/oauthClient.ts:login-no-rate-limit'), false);
+      assert.equal(rules.has('src/components/LoginForm.tsx:login-no-rate-limit'), false);
+      assert.equal(rules.has('README.md:slop-empty-catch'), false);
+      assert.equal(rules.has('server/routes/realBug.ts:sql-injection'), true);
+      assert.equal(rules.has('server/routes/realBug.ts:slop-empty-catch'), true);
+    } finally {
+      if (prevGemini !== undefined) process.env.GOOGLE_API_KEY = prevGemini;
+      if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
+      if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+
+  it('runs closed-loop patch-and-rescan convergence via runVerificationLoop and POST /api/verify-loop', async () => {
+    const stackedBugFiles = [
+      {
+        path: 'server/routes/multiBug.ts',
+        content: [
+          'export async function findAndHandle(req: any, db: any) {',
+          '  try {',
+          '    return db.query(`SELECT * FROM orders WHERE id = ${req.query.id}`);',
+          '  } catch {}',
+          '}',
+        ].join('\n'),
+      },
+      {
+        path: 'src/components/SafeRichText.tsx',
+        content: [
+          "import DOMPurify from 'dompurify';",
+          'export function SafeRichText({ html }: { html: string }) {',
+          '  return <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }} />;',
+          '}',
+        ].join('\n'),
+      },
+    ];
+
+    const loopReport = await runVerificationLoop({
+      files: stackedBugFiles,
+      sourceLabel: 'multi-bug-loop',
+      maxIterations: 4,
+    });
+
+    assert.equal(loopReport.converged, true);
+    assert.equal(loopReport.stabilityCheck.deterministic, true);
+    assert.equal(loopReport.stabilityCheck.pass1Hash, loopReport.stabilityCheck.pass2Hash);
+    assert.equal(loopReport.regressionsIntroduced, 0);
+    assert.equal(loopReport.autoFixedAndVerifiedCount, 2);
+    assert.equal(loopReport.projectedScoreAfterFixes, 100);
+    assert.ok(loopReport.iterationsExecuted >= 4, 'Expected multi-pass iterations across stacked bugs in one file');
+
+    // Verify HTTP POST /api/verify-loop enforces auth and returns identical converged report
+    const { app, close } = createApp({ dbPath: ':memory:' });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const apiBase = `http://127.0.0.1:${addr.port}`;
+    const jwt = signAuthJwt({ sub: '66666666-6666-4666-8666-666666666666' });
+
+    try {
+      const unauth = await fetch(`${apiBase}/api/verify-loop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: stackedBugFiles }),
+      });
+      assert.equal(unauth.status, 401);
+
+      const res = await fetch(`${apiBase}/api/verify-loop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${jwt}`,
+        },
+        body: JSON.stringify({ files: stackedBugFiles, sourceLabel: 'http-loop-check' }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as typeof loopReport;
+      assert.equal(body.converged, true);
+      assert.equal(body.autoFixedAndVerifiedCount, 2);
+      assert.equal(body.stabilityCheck.pass1Hash, loopReport.stabilityCheck.pass1Hash);
+    } finally {
+      await close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });
