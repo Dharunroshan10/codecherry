@@ -654,6 +654,11 @@ export function createApp(options?: {
         });
         res.json(tree);
       } catch (err) {
+        if (err instanceof Error && err.message === 'GITHUB_TOKEN_EXPIRED') {
+          await clearGitHubConnection(res, userId);
+          res.status(401).json({ error: 'GitHub authorization expired. Please reconnect GitHub.' });
+          return;
+        }
         next(err);
       }
     },

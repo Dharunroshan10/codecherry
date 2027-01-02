@@ -303,13 +303,22 @@ export default async function handler(
       }
       const qsIndex = rawUrl.indexOf('?');
       const sp = new URLSearchParams(qsIndex >= 0 ? rawUrl.slice(qsIndex + 1) : '');
-      const tree = await fetchConnectedRepoTree({
-        token: conn.token,
-        owner: decodeURIComponent(ghTreeMatch[1]),
-        repo: decodeURIComponent(ghTreeMatch[2]),
-        branch: sp.get('branch') || undefined,
-      });
-      sendJson(res, 200, tree);
+      try {
+        const tree = await fetchConnectedRepoTree({
+          token: conn.token,
+          owner: decodeURIComponent(ghTreeMatch[1]),
+          repo: decodeURIComponent(ghTreeMatch[2]),
+          branch: sp.get('branch') || undefined,
+        });
+        sendJson(res, 200, tree);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'GITHUB_TOKEN_EXPIRED') {
+          await clearGitHubConnection(res, userId);
+          sendJson(res, 401, { error: 'GitHub authorization expired. Please reconnect GitHub.' });
+          return;
+        }
+        throw err;
+      }
       return;
     }
 

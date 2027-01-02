@@ -224,10 +224,7 @@ async function saveGitHubConnection(
   );
 }
 
-export async function clearGitHubConnection(
-  res: ServerResponse,
-  userId: string,
-): Promise<void> {
+export async function invalidateUserGitHubToken(userId: string): Promise<void> {
   if (await ensureGitHubConnectionsTable()) {
     const pool = getSharedWalletPgPool();
     if (pool) {
@@ -236,6 +233,13 @@ export async function clearGitHubConnection(
         .catch(() => undefined);
     }
   }
+}
+
+export async function clearGitHubConnection(
+  res: ServerResponse,
+  userId: string,
+): Promise<void> {
+  await invalidateUserGitHubToken(userId);
   const isProd = process.env.NODE_ENV === 'production';
   appendSetCookie(
     res,
@@ -599,6 +603,9 @@ export async function fetchConnectedRepoTree(params: {
       { headers },
       { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: 1_000_000 },
     );
+    if (metaRes.status === 401) {
+      throw new Error('GITHUB_TOKEN_EXPIRED');
+    }
     if (!metaRes.ok) {
       throw new Error(`Unable to read repository metadata (HTTP ${metaRes.status}).`);
     }
@@ -614,6 +621,9 @@ export async function fetchConnectedRepoTree(params: {
     { timeoutMs: 9000, maxRedirects: 2, maxBodyBytes: 4_500_000 },
   );
 
+  if (treeRes.status === 401) {
+    throw new Error('GITHUB_TOKEN_EXPIRED');
+  }
   if (!treeRes.ok) {
     throw new Error(`Unable to load file tree for branch "${branch}" (HTTP ${treeRes.status}).`);
   }

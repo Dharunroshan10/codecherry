@@ -205,6 +205,7 @@ async function runLiveGeneralizedLlmChat(params: {
   question: string;
   onChunk?: (chunk: string) => void | Promise<void>;
   signal?: AbortSignal;
+  _meteredChatRunner?: typeof runMeteredChatStream;
 }): Promise<{
   text: string;
   llmStatus: 'live' | 'fallback_no_key' | 'fallback_error';
@@ -212,16 +213,22 @@ async function runLiveGeneralizedLlmChat(params: {
   provider: ChatResponse['provider'];
 } | null> {
   const providers = resolveAllLlmProviders();
+  const backupProviders = providers.filter(
+    (p) => p.provider !== 'gemini' && p.provider !== 'vertex_express',
+  );
   const hasGeminiMaster = isMasterGeminiConfigured();
   const adminBypass = params.userId ? isAdminUser(params.userId) : false;
   const shouldMeter = Boolean(
-    params.userId && !adminBypass && defaultWalletStore.isReady() && hasGeminiMaster,
+    params._meteredChatRunner ||
+      (params.userId && !adminBypass && defaultWalletStore.isReady() && hasGeminiMaster),
   );
 
-  if (shouldMeter && params.userId) {
+  let meteredFailure: unknown = null;
+  if (shouldMeter && (params.userId || params._meteredChatRunner)) {
     try {
-      const metered = await runMeteredChatStream({
-        userId: params.userId,
+      const meteredRunner = params._meteredChatRunner ?? runMeteredChatStream;
+      const metered = await meteredRunner({
+        userId: params.userId || 'test-user',
         auditId: params.auditId,
         idempotencyKey: params.idempotencyKey || `chat:${crypto.randomUUID()}`,
         systemPrompt: params.systemPrompt,
@@ -240,24 +247,27 @@ async function runLiveGeneralizedLlmChat(params: {
         };
       }
     } catch (err) {
-      // Always propagate real billing/rate guardrails cleanly
+      // Insufficient user wallet balance or rate-limit guardrails must always block immediately
+      if (err instanceof InsufficientCreditsError || err instanceof RateLimitExceededError) {
+        throw err;
+      }
       if (
-        err instanceof InsufficientCreditsError ||
-        err instanceof PrepayExhaustedError ||
-        err instanceof DailyBudgetCircuitOpenError ||
-        err instanceof RateLimitExceededError
+        (err instanceof PrepayExhaustedError || err instanceof DailyBudgetCircuitOpenError) &&
+        backupProviders.length === 0
       ) {
         throw err;
       }
-      // For any non-billing DB or SDK transport hiccup, fall through to direct Gemini -> NVIDIA failover!
+      meteredFailure = err;
+      // Reservation is already released at 0 charge; fail over to NVIDIA / secondary provider!
     }
   }
 
-  if (providers.length > 0) {
+  const failoverCandidates = meteredFailure && backupProviders.length > 0 ? backupProviders : providers;
+  if (failoverCandidates.length > 0) {
     try {
       const { result } = await callRoutedLlmWithFailover({
         tier: 'reasoning',
-        providers,
+        providers: failoverCandidates,
         maxTokens: 2048,
         timeoutMs: 28_000,
         temperature: 0.35,
@@ -266,6 +276,9 @@ async function runLiveGeneralizedLlmChat(params: {
         messages: params.turns,
       });
       if (result.text.trim().length > 0) {
+        if (params.onChunk) {
+          await params.onChunk(result.text.trim());
+        }
         return {
           text: result.text.trim(),
           llmStatus: 'live',
@@ -274,6 +287,9 @@ async function runLiveGeneralizedLlmChat(params: {
         };
       }
     } catch {
+      if (meteredFailure instanceof PrepayExhaustedError || meteredFailure instanceof DailyBudgetCircuitOpenError) {
+        throw meteredFailure;
+      }
       return {
         text: '',
         llmStatus: 'fallback_error',
@@ -281,6 +297,10 @@ async function runLiveGeneralizedLlmChat(params: {
         provider: null,
       };
     }
+  }
+
+  if (meteredFailure instanceof PrepayExhaustedError || meteredFailure instanceof DailyBudgetCircuitOpenError) {
+    throw meteredFailure;
   }
 
   return null;
@@ -299,6 +319,7 @@ export async function answerGroundedChatFromReport(params: {
   idempotencyKey?: string;
   onChunk?: (chunk: string) => void | Promise<void>;
   signal?: AbortSignal;
+  _meteredChatRunner?: typeof runMeteredChatStream;
 }): Promise<ChatResponse> {
   const { report, chunks, question } = params;
   const turns = normalizeConversationTurns(params.history, question);
@@ -314,6 +335,7 @@ export async function answerGroundedChatFromReport(params: {
       question,
       onChunk: params.onChunk,
       signal: params.signal,
+      _meteredChatRunner: params._meteredChatRunner,
     });
 
     if (live && live.text) {
@@ -393,6 +415,7 @@ export async function answerGroundedChatFromReport(params: {
     question,
     onChunk: params.onChunk,
     signal: params.signal,
+    _meteredChatRunner: params._meteredChatRunner,
   });
 
   if (live && live.text) {

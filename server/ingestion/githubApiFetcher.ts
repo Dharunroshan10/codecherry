@@ -19,6 +19,7 @@ export interface GitHubApiFetchResult {
   fileTree: string[];
   skipped: SkippedBreakdown;
   isPartial: boolean;
+  tokenRejected?: boolean;
 }
 
 const SKIP_DIR_RE =
@@ -86,12 +87,12 @@ function filePriorityScore(p: string): number {
   return score;
 }
 
-function buildGitHubHeaders(explicitToken?: string | null): Record<string, string> {
+function buildGitHubHeaders(explicitToken?: string | null, skipEnvToken = false): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'CodeCherry-Security-Auditor/2.0',
   };
-  const token = explicitToken?.trim() || process.env.GITHUB_TOKEN?.trim();
+  const token = explicitToken?.trim() || (skipEnvToken ? '' : process.env.GITHUB_TOKEN?.trim() || '');
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -101,7 +102,8 @@ function buildGitHubHeaders(explicitToken?: string | null): Record<string, strin
 /**
  * Fetches a public or OAuth-authorized private GitHub repository's file tree and
  * highest-signal (or user-selected) source files via GitHub REST API.
- * Safe for Vercel Serverless Functions and SSRF-protected via `safeFetch`.
+ * Automatically retries unauthenticated if a stored/env token returns HTTP 401/Bad credentials
+ * so public repositories still scan cleanly.
  */
 export async function fetchPublicGitHubRepoViaApi(params: {
   repoUrl: string;
@@ -110,7 +112,9 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   selectedPaths?: string[];
   maxFiles?: number;
   maxTotalBytes?: number;
+  fetchFn?: typeof safeFetch;
 }): Promise<GitHubApiFetchResult> {
+  const fetcher = params.fetchFn ?? safeFetch;
   const parsed = parseGitHubRepoUrl(params.repoUrl);
   if (!parsed) {
     throw new Error('Invalid GitHub repository URL. Expected https://github.com/owner/repo.');
@@ -120,17 +124,38 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const maxTotalBytes = params.maxTotalBytes ?? 2_200_000;
   const maxSingleFileBytes = 250_000;
 
-  const authHeaders = buildGitHubHeaders(params.githubToken);
-  const hasAuthToken = Boolean(params.githubToken?.trim() || process.env.GITHUB_TOKEN?.trim());
+  const hadExplicitToken = Boolean(params.githubToken?.trim());
+  const unauthHeaders = buildGitHubHeaders(null, true);
+  let activeHeaders = buildGitHubHeaders(params.githubToken);
+  let hasAuthToken = Boolean(activeHeaders.Authorization);
+  let tokenRejected = false;
+
   const repoApiUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
-  await assertSafeExternalUrl(repoApiUrl);
-  const { response: repoRes } = await safeFetch(
+  if (!params.fetchFn) await assertSafeExternalUrl(repoApiUrl);
+  let { response: repoRes } = await fetcher(
     repoApiUrl,
-    { headers: authHeaders },
+    { headers: activeHeaders },
     { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: 1_000_000 },
   );
 
+  // If a stale/revoked OAuth or env GITHUB_TOKEN yields 401, retry unauthenticated cleanly for public repos
+  if (hasAuthToken && repoRes.status === 401) {
+    tokenRejected = true;
+    activeHeaders = unauthHeaders;
+    hasAuthToken = false;
+    ({ response: repoRes } = await fetcher(
+      repoApiUrl,
+      { headers: activeHeaders },
+      { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: 1_000_000 },
+    ));
+  }
+
   if (repoRes.status === 404) {
+    if (tokenRejected && hadExplicitToken) {
+      throw new Error(
+        `GITHUB_TOKEN_EXPIRED: Your GitHub authorization expired. Reconnect GitHub in the sidebar to access private repo ${parsed.owner}/${parsed.repo}.`,
+      );
+    }
     throw new Error(
       `Repository ${parsed.owner}/${parsed.repo} not found or requires GitHub authorization.`,
     );
@@ -150,12 +175,28 @@ export async function fetchPublicGitHubRepoViaApi(params: {
   const branch = params.gitRef?.trim() || parsed.ref || repoMeta.default_branch || 'main';
 
   const treeApiUrl = `${repoApiUrl}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
-  const { response: treeRes } = await safeFetch(
+  let { response: treeRes } = await fetcher(
     treeApiUrl,
-    { headers: authHeaders },
+    { headers: activeHeaders },
     { timeoutMs: 9000, maxRedirects: 2, maxBodyBytes: 4_500_000 },
   );
 
+  if (hasAuthToken && treeRes.status === 401) {
+    tokenRejected = true;
+    activeHeaders = unauthHeaders;
+    hasAuthToken = false;
+    ({ response: treeRes } = await fetcher(
+      treeApiUrl,
+      { headers: activeHeaders },
+      { timeoutMs: 9000, maxRedirects: 2, maxBodyBytes: 4_500_000 },
+    ));
+  }
+
+  if (treeRes.status === 404 && tokenRejected && hadExplicitToken) {
+    throw new Error(
+      `GITHUB_TOKEN_EXPIRED: Your GitHub authorization expired. Reconnect GitHub in the sidebar to access ${parsed.owner}/${parsed.repo}.`,
+    );
+  }
   if (!treeRes.ok) {
     throw new Error(`Unable to read repository file tree on branch "${branch}" (HTTP ${treeRes.status}).`);
   }
@@ -254,26 +295,54 @@ export async function fetchPublicGitHubRepoViaApi(params: {
           .split('/')
           .map((seg) => encodeURIComponent(seg))
           .join('/');
-        const fetchUrl = useApiRawFetch
-          ? `${repoApiUrl}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`
-          : `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+        const contentsFallbackUrl = `${repoApiUrl}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`;
+        const rawFallbackUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+        const fetchUrl = useApiRawFetch ? contentsFallbackUrl : rawFallbackUrl;
         const fetchHeaders: Record<string, string> = useApiRawFetch
           ? {
-              ...authHeaders,
+              ...activeHeaders,
               Accept: 'application/vnd.github.raw+json',
             }
           : { 'User-Agent': 'CodeCherry-Security-Auditor/2.0' };
         try {
-          const { response } = await safeFetch(
+          let { response } = await fetcher(
             fetchUrl,
             { headers: fetchHeaders },
             { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
           );
+          if (useApiRawFetch && response.status === 401 && !repoMeta.private) {
+            ({ response } = await fetcher(
+              rawFallbackUrl,
+              { headers: { 'User-Agent': 'CodeCherry-Security-Auditor/2.0' } },
+              { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
+            ));
+          } else if (!useApiRawFetch && !response.ok) {
+            ({ response } = await fetcher(
+              contentsFallbackUrl,
+              { headers: { ...unauthHeaders, Accept: 'application/vnd.github.raw+json' } },
+              { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
+            ));
+          }
           if (!response.ok) return null;
           const content = await response.text();
           if (content.includes('\u0000')) return null; // binary guard
           return { path: item.path, content };
         } catch {
+          if (!useApiRawFetch && !params.fetchFn) {
+            try {
+              const { response } = await fetcher(
+                contentsFallbackUrl,
+                { headers: { ...unauthHeaders, Accept: 'application/vnd.github.raw+json' } },
+                { timeoutMs: 8000, maxRedirects: 2, maxBodyBytes: maxSingleFileBytes + 8_192 },
+              );
+              if (!response.ok) return null;
+              const content = await response.text();
+              if (content.includes('\u0000')) return null;
+              return { path: item.path, content };
+            } catch {
+              return null;
+            }
+          }
           return null;
         }
       }),
@@ -318,5 +387,6 @@ export async function fetchPublicGitHubRepoViaApi(params: {
     fileTree,
     skipped,
     isPartial: Boolean(treeData.truncated || skipped.capExceeded > 0),
+    tokenRejected,
   };
 }

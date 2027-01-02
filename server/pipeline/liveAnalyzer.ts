@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { invalidateUserGitHubToken } from '../github/githubOAuth.ts';
 import { classifyManifestKind, detectLanguage } from '../ingestion/fileMetadata.ts';
 import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
 import { scrubSecrets } from '../security/logScrubber.ts';
@@ -24,13 +25,15 @@ import { chunkFileByAst } from '../stage2/chunker.ts';
 import { correlateRuntimeToStatic } from '../stage3/correlator.ts';
 import { runStage3WebProber } from '../stage3/webProber.ts';
 import { analyzeCodebaseWithAi } from '../stage4/codebaseAnalyzer.ts';
-import { detectLlmConfig } from '../stage4/llmRouter.ts';
+import { detectLlmConfig, resolveAllLlmProviders } from '../stage4/llmRouter.ts';
 import { runPass3Synthesis } from '../stage4/pass3Synthesis.ts';
 import { runDeterministicNegativeControlVerifier } from '../stage4/specialistPipeline.ts';
 import { attachVerifiedVaccinePatches } from '../vaccine/vaccineEngine.ts';
 import { defaultWalletStore } from '../billing/walletStore.ts';
 import {
+  DailyBudgetCircuitOpenError,
   isMasterGeminiConfigured,
+  PrepayExhaustedError,
   runMeteredAuditSession,
 } from '../../src/lib/ai/metered-gateway.ts';
 import { saveServerlessAudit } from '../storage/pgAuditStore.ts';
@@ -183,6 +186,12 @@ export async function runLiveAnalysisStream(params: {
             ? 40
             : 90,
     });
+    if (fetched.tokenRejected && params.input.githubToken) {
+      await invalidateUserGitHubToken(params.userId);
+      notes.push(
+        'Saved GitHub authorization token had expired; cleared stale token and scanned public repository directly.',
+      );
+    }
     repoId = fetched.repoId;
     commitSha = fetched.commitSha;
     sourceLabel = params.input.sourceLabel || fetched.sourceLabel;
@@ -383,12 +392,42 @@ export async function runLiveAnalysisStream(params: {
         totalFiles: files.length,
       });
 
-      const session = await runMeteredAuditSession({
-        userId: params.userId,
-        auditId,
-        idempotencyKey: params.input.idempotencyKey || `audit:${auditId}`,
-        runPasses: ({ meteredCall }) =>
-          analyzeCodebaseWithAi({
+      try {
+        const session = await runMeteredAuditSession({
+          userId: params.userId,
+          auditId,
+          idempotencyKey: params.input.idempotencyKey || `audit:${auditId}`,
+          runPasses: ({ meteredCall }) =>
+            analyzeCodebaseWithAi({
+              sourceLabel,
+              files,
+              manifests,
+              fileTree,
+              symbols: allSymbols,
+              edges: allEdges,
+              blastByFile: graphResult.blastByFile,
+              existingFindings: combinedDeterministic,
+              targetUrl,
+              targetTool,
+              telemetry,
+              meteredCall,
+            }),
+        });
+        aiResult = session.result;
+        notes.push(
+          `Metered Layer 2 AI completed (${session.callsMade} call(s), ₹${(session.totalCostPaise / 100).toFixed(2)} settled).`,
+        );
+      } catch (err) {
+        const isProviderDepleted =
+          err instanceof PrepayExhaustedError || err instanceof DailyBudgetCircuitOpenError;
+        const backupProviders = resolveAllLlmProviders().filter(
+          (p) => p.provider !== 'gemini' && p.provider !== 'vertex_express',
+        );
+        if (isProviderDepleted && backupProviders.length > 0) {
+          notes.push(
+            `Primary Google Gemini key unavailable (${err.message}); failed over automatically to ${backupProviders[0].provider}.`,
+          );
+          aiResult = await analyzeCodebaseWithAi({
             sourceLabel,
             files,
             manifests,
@@ -400,13 +439,12 @@ export async function runLiveAnalysisStream(params: {
             targetUrl,
             targetTool,
             telemetry,
-            meteredCall,
-          }),
-      });
-      aiResult = session.result;
-      notes.push(
-        `Metered Layer 2 AI completed (${session.callsMade} call(s), ₹${(session.totalCostPaise / 100).toFixed(2)} settled).`,
-      );
+            providersOverride: backupProviders,
+          });
+        } else {
+          throw err;
+        }
+      }
     } else {
       // Free plan: stop after Layer 1 deterministic checks at ₹0 AI spend!
       telemetry.llmStatus = 'fallback_no_key';

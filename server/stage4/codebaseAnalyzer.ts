@@ -18,6 +18,7 @@ import {
   callRoutedLlmWithFailover,
   extractJsonFromText,
   resolveAllLlmProviders,
+  type LlmProviderConfig,
 } from './llmRouter.ts';
 import type { MeteredCallInput, MeteredCallResult } from '../../src/lib/ai/metered-gateway.ts';
 
@@ -273,6 +274,7 @@ export async function analyzeCodebaseWithAi(params: {
   telemetry: LlmTelemetry;
   /** When supplied by runMeteredAuditSession, routes Stage 4 strictly through Master Metered Gemini Gateway. */
   meteredCall?: (call: MeteredCallInput) => Promise<MeteredCallResult>;
+  providersOverride?: LlmProviderConfig[];
 }): Promise<{
   overview: ArchitectureOverview;
   aiFindings: Array<Omit<NormalizedFinding, 'rank' | 'verificationStatus'>>;
@@ -305,7 +307,7 @@ export async function analyzeCodebaseWithAi(params: {
     entrypoints,
   };
 
-  const providers = resolveAllLlmProviders();
+  const providers = params.providersOverride ?? resolveAllLlmProviders();
   if (!params.meteredCall && providers.length === 0) {
     params.telemetry.llmStatus = 'fallback_no_key';
     params.telemetry.notes.push(

@@ -185,11 +185,12 @@ export async function assertSafeExternalUrl(
     }
   }
 
-  const first = records[0];
+  // Prefer validated IPv4 when available so single-address socket pinning never stalls on NAT64/broken IPv6 routes
+  const preferred = records.find((r) => r.family === 4) ?? records[0];
   return {
     url: parsed,
-    pinnedIp: first.address,
-    pinnedFamily: first.family === 6 ? 6 : 4,
+    pinnedIp: preferred.address,
+    pinnedFamily: preferred.family === 6 ? 6 : 4,
   };
 }
 

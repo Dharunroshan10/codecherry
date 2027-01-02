@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
+import { InsufficientCreditsError, PrepayExhaustedError } from '../../src/lib/ai/metered-gateway.ts';
 import { answerGroundedChatFromReport } from '../chat/groundedChat.ts';
 import { createApp } from '../index.ts';
+import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
 import { runLiveAnalysisStream } from '../pipeline/liveAnalyzer.ts';
 import { signAuthJwt } from '../security/authz.ts';
 import { runVerificationLoop } from '../vaccine/verifyLoop.ts';
@@ -325,6 +327,130 @@ describe('Live AI Analyzer & Serverless Engine Suite', () => {
     } finally {
       await close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('recovers from GitHub HTTP 401 stale tokens on public repos and fails over Gemini 403 to NVIDIA', async () => {
+    // 1. GitHub stale token 401 fallback to public unauthenticated fetch
+    const calls: Array<{ url: string; hasAuth: boolean }> = [];
+    const mockFetchFn = async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const hasAuth = Boolean(headers.Authorization);
+      calls.push({ url, hasAuth });
+
+      if (hasAuth && url.includes('api.github.com/repos/')) {
+        return {
+          finalUrl: url,
+          response: new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }),
+        };
+      }
+      if (url.endsWith('/repos/Dharunroshan10/mcp-firewall')) {
+        return {
+          finalUrl: url,
+          response: new Response(
+            JSON.stringify({ default_branch: 'main', full_name: 'Dharunroshan10/mcp-firewall', private: false }),
+            { status: 200 },
+          ),
+        };
+      }
+      if (url.includes('/git/trees/main')) {
+        return {
+          finalUrl: url,
+          response: new Response(
+            JSON.stringify({
+              sha: 'deadbeef1234',
+              truncated: false,
+              tree: [{ path: 'src/index.ts', type: 'blob', size: 42 }],
+            }),
+            { status: 200 },
+          ),
+        };
+      }
+      return {
+        finalUrl: url,
+        response: new Response('export const firewallReady = true;\n', { status: 200 }),
+      };
+    };
+
+    const fetched = await fetchPublicGitHubRepoViaApi({
+      repoUrl: 'https://github.com/Dharunroshan10/mcp-firewall',
+      githubToken: 'gho_expired_test_token',
+      fetchFn: mockFetchFn as never,
+    });
+    assert.equal(fetched.tokenRejected, true);
+    assert.equal(fetched.files.length, 1);
+    assert.equal(fetched.files[0].path, 'src/index.ts');
+    assert.ok(calls.some((c) => !c.hasAuth && c.url.includes('mcp-firewall')));
+
+    // 2. Gemini 403 failover to NVIDIA in grounded chat
+    const prevGemini = process.env.GOOGLE_API_KEY;
+    const prevGem2 = process.env.GEMINI_API_KEY;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevFetch = globalThis.fetch;
+    process.env.GOOGLE_API_KEY = 'AQ.fake_disabled_key';
+    delete process.env.GEMINI_API_KEY;
+    process.env.NVIDIA_API_KEY = 'nvapi-fake-failover-key';
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('googleapis.com')) {
+        return new Response(JSON.stringify({ error: { code: 403, message: 'API disabled' } }), { status: 403 });
+      }
+      if (url.includes('nvidia.com')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: 'NVIDIA failover answered #1 clearly.' } }],
+            usage: { prompt_tokens: 40, completion_tokens: 12 },
+          }),
+          { status: 200 },
+        );
+      }
+      return prevFetch(input);
+    }) as typeof fetch;
+
+    try {
+      const chatRes = await answerGroundedChatFromReport({
+        report: null,
+        chunks: [],
+        question: 'Explain #1 in plain English',
+      });
+      assert.equal(chatRes.llmStatus, 'live');
+      assert.equal(chatRes.provider, 'nvidia');
+      assert.ok(chatRes.answer.includes('NVIDIA failover answered #1 clearly.'));
+
+      // 3. Metered wallet PrepayExhaustedError fails over cleanly to NVIDIA; InsufficientCreditsError still blocks (402)
+      const meteredFailoverRes = await answerGroundedChatFromReport({
+        report: null,
+        chunks: [],
+        question: 'Explain #1 in plain English',
+        userId: '77777777-7777-4777-8777-777777777777',
+        _meteredChatRunner: async () => {
+          throw new PrepayExhaustedError();
+        },
+      });
+      assert.equal(meteredFailoverRes.llmStatus, 'live');
+      assert.equal(meteredFailoverRes.provider, 'nvidia');
+
+      await assert.rejects(
+        () =>
+          answerGroundedChatFromReport({
+            report: null,
+            chunks: [],
+            question: 'Explain #1 in plain English',
+            userId: '77777777-7777-4777-8777-777777777777',
+            _meteredChatRunner: async () => {
+              throw new InsufficientCreditsError('insufficient_credits');
+            },
+          }),
+        InsufficientCreditsError,
+      );
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevGemini === undefined) delete process.env.GOOGLE_API_KEY;
+      else process.env.GOOGLE_API_KEY = prevGemini;
+      if (prevGem2 !== undefined) process.env.GEMINI_API_KEY = prevGem2;
+      if (prevNvidia === undefined) delete process.env.NVIDIA_API_KEY;
+      else process.env.NVIDIA_API_KEY = prevNvidia;
     }
   });
 });
