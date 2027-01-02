@@ -30,12 +30,25 @@ export default defineConfig(({ mode }) => {
     get('VITE_RAZORPAY_KEY_ID') ||
     get('NEXT_PUBLIC_RAZORPAY_KEY_ID');
 
+  const posthogKey =
+    get('VITE_POSTHOG_KEY') ||
+    get('NEXT_PUBLIC_POSTHOG_KEY') ||
+    get('POSTHOG_KEY');
+
+  const posthogHost =
+    get('VITE_POSTHOG_HOST') ||
+    get('NEXT_PUBLIC_POSTHOG_HOST') ||
+    get('POSTHOG_HOST') ||
+    'https://us.i.posthog.com';
+
   return {
     plugins: [react()],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(supabasePublishableKey),
       'import.meta.env.VITE_RAZORPAY_KEY_ID': JSON.stringify(razorpayKeyId),
+      'import.meta.env.VITE_POSTHOG_KEY': JSON.stringify(posthogKey),
+      'import.meta.env.VITE_POSTHOG_HOST': JSON.stringify(posthogHost),
     },
     server: {
       proxy: apiProxy,

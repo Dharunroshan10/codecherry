@@ -20,6 +20,7 @@ import {
   fetchWalletSummary,
   type WalletApiSummary,
 } from '../lib/apiClient';
+import { trackEvent } from '../lib/analytics';
 import type { ThemeMode } from '../lib/theme';
 import { BrandMark } from './BrandMark';
 
@@ -159,6 +160,7 @@ export function BillingView({
 
       // Prefer Dodo Payments (Merchant of Record · $0 monthly fee · UPI + Global Cards)
       if (wallet?.billingProvider !== 'razorpay') {
+        trackEvent('checkout_started', { provider: 'dodo', planKey: 'pro_monthly' });
         const returnUrl =
           typeof window !== 'undefined'
             ? `${window.location.origin}/pricing?checkout=dodo&status=return`
@@ -170,6 +172,8 @@ export function BillingView({
         window.location.assign(session.checkoutUrl);
         return;
       }
+
+      trackEvent('checkout_started', { provider: 'razorpay', planKey: 'pro_monthly' });
 
       const scriptLoaded = await loadRazorpayCheckoutScript();
       if (!scriptLoaded || !window.Razorpay) {

@@ -3,6 +3,11 @@ import JSZip from 'jszip';
 import { FolderUp } from 'lucide-react';
 import { useTheme } from './lib/theme';
 import {
+  identifyAnalyticsUser,
+  resetAnalyticsUser,
+  trackPageView,
+} from './lib/analytics';
+import {
   askLiveChat,
   checkEngineHealth,
   clearServerSession,
@@ -269,6 +274,20 @@ export function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  useEffect(() => {
+    trackPageView(routeView);
+  }, [routeView]);
+
+  useEffect(() => {
+    if (authUser?.id) {
+      identifyAnalyticsUser({
+        id: authUser.id,
+        email: authUser.email,
+        name: authUser.name || null,
+      });
+    }
+  }, [authUser]);
 
   const showLoginScreen = !authUser && !loginDismissed && routeView !== 'pricing';
 
@@ -1383,6 +1402,7 @@ export function App() {
   };
 
   async function handleSignOut() {
+    resetAnalyticsUser();
     await trackUserActivity({ eventType: 'logout' });
     await signOutBetterAuth();
     await clearServerSession();

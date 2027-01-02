@@ -15,10 +15,21 @@ export function buildCspHeader(): string {
   );
   const supabaseWss = supabaseOrigin ? supabaseOrigin.replace(/^https:/, 'wss:') : null;
 
+  const posthogOrigin = extractOrigin(
+    process.env.VITE_POSTHOG_HOST ||
+      process.env.NEXT_PUBLIC_POSTHOG_HOST ||
+      process.env.POSTHOG_HOST,
+  );
+
   const connectSrc = [
     "'self'",
     supabaseOrigin,
     supabaseWss,
+    posthogOrigin,
+    'https://us.i.posthog.com',
+    'https://eu.i.posthog.com',
+    'https://us-assets.i.posthog.com',
+    'https://eu-assets.i.posthog.com',
     'https://api.stripe.com',
     'https://api.razorpay.com',
     'https://challenges.cloudflare.com',
@@ -28,6 +39,8 @@ export function buildCspHeader(): string {
 
   const scriptSrc = [
     "'self'",
+    'https://us-assets.i.posthog.com',
+    'https://eu-assets.i.posthog.com',
     'https://challenges.cloudflare.com',
     'https://js.stripe.com',
     'https://checkout.razorpay.com',

@@ -1,6 +1,6 @@
 {
   "benchmark": "CodeCherry-Bench v2 (Layer 1 + Negative-Control Verifier + Attack Chains + Vaccine)",
-  "executedAt": "2027-01-02T11:46:09.551Z",
+  "executedAt": "2027-01-02T12:36:47.373Z",
   "aiTokensSpent": 0,
   "totalCases": 32,
   "vulnerableCases": 22,
@@ -16,7 +16,7 @@
   "vaccinePassRatePercent": 100,
   "attackChainsVerified": "2/2",
   "attackChainPassRatePercent": 100,
-  "totalElapsedMs": 70,
+  "totalElapsedMs": 27,
   "cases": [
     {
       "id": "BENCH-V01",
@@ -31,7 +31,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 25
+      "elapsedMs": 10
     },
     {
       "id": "BENCH-V02",
@@ -46,7 +46,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 7
+      "elapsedMs": 3
     },
     {
       "id": "BENCH-V03",
@@ -61,7 +61,7 @@
       ],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V04",
@@ -76,7 +76,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V05",
@@ -106,7 +106,7 @@
       ],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V07",
@@ -122,7 +122,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 2,
-      "elapsedMs": 7
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V08",
@@ -138,7 +138,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V09",
@@ -153,7 +153,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 3
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V10",
@@ -183,7 +183,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V12",
@@ -198,7 +198,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V13",
@@ -213,7 +213,7 @@
       ],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V14",
@@ -228,7 +228,7 @@
       ],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V15",
@@ -243,7 +243,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-V16",
@@ -258,7 +258,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V17",
@@ -273,7 +273,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V18",
@@ -318,7 +318,7 @@
       ],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-V21",
@@ -348,7 +348,7 @@
       ],
       "attackChainsCount": 1,
       "vaccineVerifiedCount": 1,
-      "elapsedMs": 2
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-S01",
@@ -387,7 +387,7 @@
       "rulesTriggered": [],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-S04",
@@ -413,7 +413,7 @@
       "rulesTriggered": [],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 0
+      "elapsedMs": 1
     },
     {
       "id": "BENCH-S06",
@@ -426,7 +426,7 @@
       "rulesTriggered": [],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-S07",
@@ -465,7 +465,7 @@
       "rulesTriggered": [],
       "attackChainsCount": 0,
       "vaccineVerifiedCount": 0,
-      "elapsedMs": 1
+      "elapsedMs": 0
     },
     {
       "id": "BENCH-S10",
