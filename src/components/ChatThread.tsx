@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
+  ChevronRight,
   FileCode2,
   FileSearch,
   FolderOpen,
   GitBranch,
   Globe,
 } from 'lucide-react';
-import type { ChatMessage, ScanSourceKind, SecurityFinding } from '../types/audit';
+import type { ChatCitation, ChatMessage, ScanSourceKind, SecurityFinding } from '../types/audit';
 import { BrandMark } from './BrandMark';
 import { FindingCard } from './FindingCard';
+import { MarkdownMessage } from './MarkdownMessage';
 import { ScorecardSummary } from './ScorecardSummary';
 import { StatusLoader, type LoaderVariant } from './StatusLoader';
 
@@ -102,47 +104,40 @@ function sourceIcon(kind: ScanSourceKind): ReactNode {
   }
 }
 
-function renderFormattedContent(content: string): ReactNode {
-  const parts = content.split(/(```[\s\S]*?```)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith('```') && part.endsWith('```')) {
-      const code = part.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '');
-      return (
-        <pre key={i} className="msg-ai__pre">
-          <code>{code}</code>
-        </pre>
-      );
-    }
+function CollapsibleCitations({ citations }: { citations: ChatCitation[] }) {
+  const [open, setOpen] = useState(false);
+  const shown = citations.slice(0, 5);
+  if (shown.length === 0) return null;
 
-    const paragraphs = part.split(/\n\n+/).filter((p) => p.trim().length > 0);
-    return paragraphs.map((para, pIdx) => {
-      const tokens = para.split(/(\*\*[^*]+\*\*|`[^`]+`|#\d+\b)/g);
-      return (
-        <p key={`${i}-${pIdx}`}>
-          {tokens.map((tok, tIdx) => {
-            if (tok.startsWith('**') && tok.endsWith('**')) {
-              return <strong key={tIdx}>{tok.slice(2, -2)}</strong>;
-            }
-            if (tok.startsWith('`') && tok.endsWith('`')) {
-              return (
-                <code key={tIdx} className="msg-ai__code">
-                  {tok.slice(1, -1)}
-                </code>
-              );
-            }
-            if (/^#\d+$/.test(tok)) {
-              return (
-                <span key={tIdx} className="rank-inline">
-                  {tok}
-                </span>
-              );
-            }
-            return tok;
-          })}
-        </p>
-      );
-    });
-  });
+  return (
+    <div className="chat-citations-wrap">
+      <button
+        type="button"
+        className={`chat-citations-toggle ${open ? 'chat-citations-toggle--open' : ''}`}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <ChevronRight size={12} strokeWidth={2} className="chat-citations-toggle__chev" aria-hidden="true" />
+        <FileCode2 size={12} strokeWidth={1.7} aria-hidden="true" />
+        <span>
+          {shown.length} {shown.length === 1 ? 'source' : 'sources'}
+        </span>
+      </button>
+      {open && (
+        <div className="chat-citations" aria-label="Grounded code citations">
+          {shown.map((c) => (
+            <span
+              key={`${c.file}:${c.startLine}-${c.endLine}`}
+              className="citation-chip"
+              title={c.symbolName ? `${c.symbolName} (${c.file})` : c.file}
+            >
+              {c.file}:{c.startLine}-{c.endLine}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function CodexWorkBlock({
@@ -403,21 +398,11 @@ export function ChatThread({
               <BrandMark className="msg-ai__avatar" />
               <div className="msg-ai__body">
                 <div className="msg-ai__text">
-                  {renderFormattedContent(msg.content)}
+                  <MarkdownMessage content={msg.content} />
                 </div>
 
                 {msg.citations && msg.citations.length > 0 && (
-                  <div className="chat-citations" aria-label="Grounded code citations">
-                    {msg.citations.slice(0, 5).map((c) => (
-                      <span
-                        key={`${c.file}:${c.startLine}-${c.endLine}`}
-                        className="citation-chip"
-                        title={c.symbolName ? `${c.symbolName} (${c.file})` : c.file}
-                      >
-                        {c.file}:{c.startLine}-{c.endLine}
-                      </span>
-                    ))}
-                  </div>
+                  <CollapsibleCitations citations={msg.citations} />
                 )}
 
                 {msg.scan && (

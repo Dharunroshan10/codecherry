@@ -35,10 +35,21 @@ function extractMentionedFilePaths(question: string): string[] {
   return [...matches];
 }
 
+const CHAT_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'was', 'one',
+  'our', 'out', 'has', 'his', 'how', 'man', 'new', 'now', 'old', 'see', 'two', 'way', 'who',
+  'did', 'get', 'let', 'put', 'say', 'she', 'too', 'use', 'why', 'what', 'when', 'where',
+  'which', 'will', 'with', 'this', 'that', 'from', 'have', 'been', 'does', 'into', 'just',
+  'like', 'more', 'some', 'than', 'them', 'then', 'they', 'very', 'about', 'after', 'could',
+  'should', 'would', 'there', 'their', 'these', 'those', 'happen', 'happens', 'happened',
+  'explain', 'show', 'tell', 'give', 'make', 'please', 'fix', 'first', 'still', 'also',
+  'your', 'code', 'issue', 'issues', 'error', 'errors', 'finding', 'findings',
+]);
+
 function scoreChunksInMemory(
   chunks: CodeChunk[],
   question: string,
-  topK = 8,
+  topK = 6,
 ): Array<{ chunk: CodeChunk; score: number }> {
   if (chunks.length === 0) return [];
   const terms = [
@@ -46,11 +57,11 @@ function scoreChunksInMemory(
       question
         .toLowerCase()
         .split(/[^a-z0-9_.-]+/)
-        .filter((t) => t.length >= 2),
+        .filter((t) => t.length >= 3 && !CHAT_STOP_WORDS.has(t)),
     ),
   ];
   if (terms.length === 0) {
-    return chunks.slice(0, topK).map((chunk) => ({ chunk, score: 0.5 }));
+    return [];
   }
 
   const scored = chunks.map((chunk) => {
@@ -65,8 +76,7 @@ function scoreChunksInMemory(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  const positive = scored.filter((s) => s.score > 0).slice(0, topK);
-  return positive.length > 0 ? positive : chunks.slice(0, Math.min(4, topK)).map((chunk) => ({ chunk, score: 0.25 }));
+  return scored.filter((s) => s.score >= 2).slice(0, topK);
 }
 
 function normalizeConversationTurns(
@@ -109,13 +119,14 @@ function normalizeConversationTurns(
 
 function buildGeneralSystemPrompt(): string {
   return [
-    'You are CodeCherry — a deeply intelligent principal software architect, application security engineer, and technical co-founder.',
+    'You are CodeCherry — a senior software architect and application security engineer.',
     '',
-    'CORE BEHAVIOR & INTELLIGENCE:',
-    '1. Answer the user’s exact question directly, thoughtfully, and flexibly — NEVER dump canned menus, rigid boilerplate, or generic filler.',
-    '2. Generalize naturally across any topic the user asks: code security, full-stack architecture, debugging, writing production code, cloud/Vercel/Supabase/Docker setup, performance, threat modeling, or general software engineering.',
-    '3. Match the user’s language organically: if they ask in Tamil or Tanglish, reply in natural, clear Tamil/Tanglish (keeping code blocks and technical identifiers crisp); if they ask in English, reply in crisp, direct English.',
-    '4. No codebase is attached to this session yet — if they ask to audit their specific app, let them know they can also drop a folder, paste a GitHub repo URL, or probe a live URL anytime, AFTER answering their actual question thoroughly.',
+    'STYLE & STRUCTURE:',
+    '1. Answer directly and concisely. Never use filler openers ("Ah, let\'s break down...", "As a principal engineer...") or mention any other brand name.',
+    '2. Keep responses clean and scannable: lead with a 1-sentence direct answer, use concise `###` headings and short bullet points, avoid horizontal rules (`---`) unless genuinely separating major sections, and put code snippets inside fenced blocks with a language tag.',
+    '3. Generalize naturally across any topic: security, architecture, debugging, code writing, deployment, or performance.',
+    '4. Strictly match the user’s language: if they write in English, reply strictly in English (zero unsolicited Tamil/Tanglish phrases). If they write in Tamil or Tanglish, reply in natural Tamil/Tanglish while keeping code and file paths exact.',
+    '5. No codebase is attached yet — after answering their question, briefly mention they can attach a folder, GitHub repo, or URL if they want a live audit.',
   ].join('\n');
 }
 
@@ -160,16 +171,16 @@ function buildAuditSystemPrompt(params: {
     );
 
   return [
-    'You are CodeCherry — a principal application security engineer, software architect, and technical co-founder.',
+    'You are CodeCherry — a senior application security engineer and software architect.',
     '',
-    'HOW TO THINK & RESPOND (CRITICAL):',
-    '1. NEVER output robotic menu lists ("Ask explain #1...") or rigid pre-baked templates. Think deeply about what the user is ACTUALLY asking and tailor the structure, tone, and depth directly to their intent.',
-    '2. REASON IN CONTEXT LIKE A SENIOR ENGINEER:',
-    '   - Inspect the real code snippets, file extensions, and project structure below.',
-    '   - Distinguish real production exploitability from low-risk or static-only patterns (for example, explain honestly if a flagged line lives inside a static frontend HTML portfolio vs. a live backend API/database route, and tell the user what truly matters first).',
-    '   - When asked for a fix or a combined fix prompt, synthesize a clean, cohesive, conflict-free engineering plan or ready-to-paste AI builder prompt (for Cursor / Antigravity / Claude Code / Lovable / Bolt / Replit) citing exact file paths, line numbers, and safe code changes.',
-    '3. GENERALIZE FREELY: If the user asks broader follow-up questions (rewriting code, architecture advice, performance, deployment, testing, or general CS/security concepts beyond the findings), answer with full senior-engineer intelligence.',
-    '4. LANGUAGE ADAPTATION: Match the user’s language naturally (English, Tamil, or Tanglish). If they write in Tamil, explain clearly in natural Tamil/Tanglish while keeping code and file paths exact.',
+    'HOW TO RESPOND (STRICT):',
+    '1. Start straight with the answer — zero filler intros ("Ah, let\'s break down...", "As a principal security engineer..."), zero robotic menus, and never call yourself Coderabbit or any other brand.',
+    '2. Format for effortless reading: concise `###` headings, short crisp bullets (1–2 lines each), fenced code blocks with language tags (```ts, ```sql, ```bash), and avoid horizontal rules (`---`).',
+    '3. REASON IN CONTEXT:',
+    '   - Inspect the real code snippets, file paths, and project structure below.',
+    '   - Clearly separate real production risks from test fixtures or low-risk static patterns.',
+    '   - When asked for a fix or combined prompt, return a minimal, conflict-free patch or ready-to-paste AI builder prompt citing exact `file:line` references.',
+    '4. LANGUAGE MATCH: Strictly reply in the exact language the user used. English input -> English only (no unsolicited Tamil/Tanglish catchphrases). Tamil/Tanglish input -> natural Tamil/Tanglish while keeping code/paths exact.',
     '5. GROUNDING HONESTY: Cite exact `file:line` references whenever discussing this project’s code. Never invent contents for files not shown in the file tree or chunks.',
     unseenFilesRefused.length > 0
       ? `6. UNINDEXED FILE NOTICE: The user mentioned ${unseenFilesRefused.join(', ')}, which is NOT present in this indexed scan. Explicitly state "I haven't seen ${unseenFilesRefused.join(', ')} in this indexed audit" so you never guess its contents, then still helpfully answer any general engineering part of their question.`
