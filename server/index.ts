@@ -12,6 +12,12 @@ import {
   isBetterAuthGoogleReady,
 } from './auth.ts';
 import {
+  createDodoCheckoutSessionForUser,
+  getActiveBillingProvider,
+  handleDodoWebhookEvent,
+  isDodoPlanConfigured,
+} from './billing/dodoService.ts';
+import {
   createRazorpayOrderForUser,
   createRazorpaySubscriptionForUser,
   handleRazorpayWebhookEvent,
@@ -339,7 +345,28 @@ export function createApp(options?: {
     }
   });
 
-  // IMPORTANT: Razorpay webhook MUST receive exact raw bytes BEFORE express.json() alters req.body
+  // IMPORTANT: Dodo Payments & Razorpay webhooks MUST receive exact raw bytes BEFORE express.json() alters req.body
+  app.post(
+    '/api/webhooks/dodo',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    async (req: Request, res: Response, next: express.NextFunction) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}), 'utf8');
+        const outcome = await handleDodoWebhookEvent({
+          rawBody,
+          webhookId: req.header('webhook-id'),
+          webhookTimestamp: req.header('webhook-timestamp'),
+          webhookSignature: req.header('webhook-signature'),
+        });
+        res.status(outcome.statusCode).json(outcome.body);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   app.post(
     '/api/webhooks/razorpay',
     express.raw({ type: 'application/json', limit: '2mb' }),
@@ -746,10 +773,12 @@ export function createApp(options?: {
     }
   });
 
-  // ---- Metered Wallet, Razorpay Checkout, Reconciliation Cron & Admin Margin Routes ----
+  // ---- Metered Wallet, Dodo Payments / Razorpay Checkout, Reconciliation Cron & Admin Margin Routes ----
   app.get('/api/billing/wallet', requireAuthMiddleware, async (req: Request, res: Response, next) => {
     try {
       const reqUser = getRequestUser(req);
+      const billingProvider = getActiveBillingProvider();
+      const dodoConfigured = isDodoPlanConfigured('pro_monthly');
       if (!defaultWalletStore.isReady()) {
         res.json({
           plan: 'free',
@@ -761,6 +790,8 @@ export function createApp(options?: {
           currentPeriodEnd: null,
           isAdmin: isAdminUser(reqUser.id),
           dbConfigured: false,
+          billingProvider,
+          dodoConfigured,
         });
         return;
       }
@@ -775,7 +806,28 @@ export function createApp(options?: {
         currentPeriodEnd: wallet.currentPeriodEnd,
         isAdmin: isAdminUser(reqUser.id),
         dbConfigured: true,
+        billingProvider,
+        dodoConfigured,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/create-checkout', requireAuthMiddleware, async (req: Request, res: Response, next) => {
+    try {
+      const reqUser = getRequestUser(req);
+      const planKeyRaw = typeof req.body?.planKey === 'string' ? req.body.planKey.trim() : 'pro_monthly';
+      if (planKeyRaw !== 'launch_pass' && planKeyRaw !== 'pro_monthly' && planKeyRaw !== 'topup_pack') {
+        res.status(400).json({ error: 'Invalid planKey.' });
+        return;
+      }
+      const session = await createDodoCheckoutSessionForUser({
+        userId: reqUser.id,
+        planKey: planKeyRaw,
+        returnUrl: typeof req.body?.returnUrl === 'string' ? req.body.returnUrl : undefined,
+      });
+      res.json(session);
     } catch (err) {
       next(err);
     }

@@ -15,6 +15,7 @@ import {
   type PurchasablePlanKey,
 } from '../lib/billing/plans';
 import {
+  createDodoCheckout,
   createRazorpaySubscription,
   fetchWalletSummary,
   type WalletApiSummary,
@@ -98,6 +99,18 @@ export function BillingView({
     });
   }, [isAuthenticated, onWalletUpdated]);
 
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('checkout') === 'dodo') {
+      const prevScans = wallet?.scansAvailable ?? 0;
+      const prevChats = wallet?.chatsAvailable ?? 0;
+      window.history.replaceState({}, '', window.location.pathname);
+      void pollWalletForCreditLanding(prevScans, prevChats);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
+
   async function pollWalletForCreditLanding(prevScans: number, prevChats: number) {
     setPolling(true);
     setBanner({
@@ -127,7 +140,7 @@ export function BillingView({
     setPolling(false);
     setBanner({
       kind: 'info',
-      text: 'Payment submitted. Razorpay webhook confirmation may take a few seconds — click Refresh Wallet if your Pro badge has not appeared yet.',
+      text: 'Payment submitted. Webhook confirmation may take a few seconds — click Refresh Wallet if your Pro badge and 50 credits have not appeared yet.',
     });
   }
 
@@ -143,6 +156,20 @@ export function BillingView({
     try {
       const prevScans = wallet?.scansAvailable ?? 0;
       const prevChats = wallet?.chatsAvailable ?? 0;
+
+      // Prefer Dodo Payments (Merchant of Record · $0 monthly fee · UPI + Global Cards)
+      if (wallet?.billingProvider !== 'razorpay') {
+        const returnUrl =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}/pricing?checkout=dodo&status=return`
+            : undefined;
+        const session = await createDodoCheckout({
+          planKey: 'pro_monthly',
+          returnUrl,
+        });
+        window.location.assign(session.checkoutUrl);
+        return;
+      }
 
       const scriptLoaded = await loadRazorpayCheckoutScript();
       if (!scriptLoaded || !window.Razorpay) {
@@ -172,7 +199,7 @@ export function BillingView({
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to start Razorpay checkout.',
+        text: err instanceof Error ? err.message : 'Unable to start checkout. Please try again.',
       });
     } finally {
       setBusyPlan(null);
@@ -236,12 +263,16 @@ export function BillingView({
         </header>
 
         <div className="pricing-hero">
-          <span className="pricing-hero__kicker">INR Billing · Razorpay</span>
+          <span className="pricing-hero__kicker">
+            {wallet?.billingProvider === 'razorpay'
+              ? 'INR Billing · Razorpay'
+              : 'Dodo Payments · UPI & Global Cards'}
+          </span>
           <h1 className="pricing-hero__title">Start free. Go Pro when you ship.</h1>
           <p className="pricing-hero__sub">
             Layer 1 deterministic security scans are always free. Upgrade to{' '}
             <strong style={{ color: 'var(--text-white)' }}>CodeCherry Pro (₹1,100/month)</strong>{' '}
-            for full Layer 2 multi-pass AI audits, verified vaccine diffs, and grounded security chat.
+            for <strong>50 full Layer 2 AI scans</strong>, verified vaccine diffs, and grounded security chat.
           </p>
         </div>
 
@@ -341,7 +372,7 @@ export function BillingView({
                     >
                       <span>
                         {isLoading
-                          ? 'Opening Razorpay...'
+                          ? 'Opening checkout...'
                           : !isAuthenticated
                             ? 'Sign in to Subscribe · ₹1,100/mo'
                             : 'Subscribe to Pro · ₹1,100/mo'}
@@ -357,7 +388,7 @@ export function BillingView({
         <div className="pricing-guarantee">
           <ShieldCheck size={18} style={{ color: 'var(--accent-green)', flexShrink: 0 }} aria-hidden="true" />
           <span>
-            Zero credit loss guarantee: credits are atomically held before AI runs and automatically released if an upstream AI provider error occurs. All Razorpay subscriptions are verified server-side via HMAC-SHA256 webhooks.
+            Zero credit loss guarantee: credits are atomically held before AI runs and automatically released if an upstream AI provider error occurs. All Dodo Payments &amp; Razorpay webhooks are verified server-side via HMAC-SHA256 signatures.
           </span>
         </div>
       </div>

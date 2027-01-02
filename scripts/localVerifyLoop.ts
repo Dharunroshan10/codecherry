@@ -20,6 +20,7 @@ const ENGINE_TEST_FILES = [
   'server/__tests__/securityHardening.test.ts',
   'server/__tests__/liveAnalyzer.test.ts',
   'server/__tests__/sovereignV2.test.ts',
+  'server/__tests__/dodoBilling.test.ts',
 ];
 
 const IGNORE_DIRS = new Set([

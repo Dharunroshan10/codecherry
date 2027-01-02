@@ -18,7 +18,7 @@
     "verify:loop": "tsx scripts/localVerifyLoop.ts",
     "scan:cli": "tsx bin/codecherry.ts",
     "test:billing": "vitest run tests/metered-gateway.test.ts",
-    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts server/__tests__/liveAnalyzer.test.ts server/__tests__/sovereignV2.test.ts",
+    "test:engine": "tsx --test server/__tests__/auditEngine.test.ts server/__tests__/productionApi.test.ts server/__tests__/flagshipFeatures.test.ts server/__tests__/githubPrAutomation.test.ts server/__tests__/hybridArchitecture.test.ts server/__tests__/securityHardening.test.ts server/__tests__/liveAnalyzer.test.ts server/__tests__/sovereignV2.test.ts server/__tests__/dodoBilling.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

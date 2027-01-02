@@ -587,6 +587,8 @@ export interface WalletApiSummary {
   currentPeriodEnd: string | null;
   isAdmin?: boolean;
   dbConfigured?: boolean;
+  billingProvider?: 'dodo' | 'razorpay' | 'none';
+  dodoConfigured?: boolean;
 }
 
 export async function fetchWalletSummary(): Promise<WalletApiSummary | null> {
@@ -663,6 +665,50 @@ export async function createRazorpaySubscription(): Promise<{
     planKey: 'pro_monthly',
     planName: data.planName ?? 'Pro Monthly',
     amountPaise: data.amountPaise ?? 110_000,
+  };
+}
+
+export async function createDodoCheckout(params: {
+  planKey: 'launch_pass' | 'pro_monthly' | 'topup_pack';
+  returnUrl?: string;
+}): Promise<{
+  provider: 'dodo';
+  sessionId: string;
+  checkoutUrl: string;
+  planKey: 'launch_pass' | 'pro_monthly' | 'topup_pack';
+  planName: string;
+  amountPaise: number;
+  currency: 'INR';
+  scansGranted: number;
+}> {
+  const res = await apiFetch('/api/billing/create-checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    provider?: 'dodo';
+    sessionId?: string;
+    checkoutUrl?: string;
+    planKey?: 'launch_pass' | 'pro_monthly' | 'topup_pack';
+    planName?: string;
+    amountPaise?: number;
+    currency?: 'INR';
+    scansGranted?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.checkoutUrl || !data.sessionId) {
+    throw new Error(data.error || `Unable to start Dodo Payments checkout (HTTP ${res.status}).`);
+  }
+  return {
+    provider: 'dodo',
+    sessionId: data.sessionId,
+    checkoutUrl: data.checkoutUrl,
+    planKey: data.planKey ?? params.planKey,
+    planName: data.planName ?? 'Pro Monthly',
+    amountPaise: data.amountPaise ?? 110_000,
+    currency: 'INR',
+    scansGranted: data.scansGranted ?? 50,
   };
 }
 

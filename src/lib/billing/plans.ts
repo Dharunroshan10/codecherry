@@ -82,7 +82,7 @@ export const BILLING_PLANS: Record<PlanKey, BillingPlanSpec> = {
     pricePaise: 110_000, // ₹1,100/mo
     currency: 'INR',
     intervalLabel: '/month',
-    scansGranted: 30,
+    scansGranted: 50,
     fixUnlocksGranted: 1500,
     unlimitedFixUnlocksOnPaidAudits: true,
     chatsGranted: 150,
@@ -90,7 +90,7 @@ export const BILLING_PLANS: Record<PlanKey, BillingPlanSpec> = {
     periodDays: 30,
     highlighted: true,
     features: [
-      '30 full Layer 2 AI security scans per month',
+      '50 full Layer 2 AI security scans per month',
       'Unlimited Fix Prompt unlocks on paid audits',
       '150 grounded AI chat replies per billing cycle',
       'Priority model routing & continuous re-scan verification',

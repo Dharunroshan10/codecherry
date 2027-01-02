@@ -4,6 +4,12 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { getBetterAuthInstance, isBetterAuthDbReady } from '../server/auth.ts';
 import {
+  createDodoCheckoutSessionForUser,
+  getActiveBillingProvider,
+  handleDodoWebhookEvent,
+  isDodoPlanConfigured,
+} from '../server/billing/dodoService.ts';
+import {
   createRazorpayOrderForUser,
   createRazorpaySubscriptionForUser,
   handleRazorpayWebhookEvent,
@@ -16,6 +22,11 @@ import { scrubSecrets } from '../server/security/logScrubber.ts';
 
 const CreateOrderSchema = z.object({
   planKey: z.enum(['launch_pass', 'topup_pack']),
+});
+
+const CreateCheckoutSchema = z.object({
+  planKey: z.enum(['launch_pass', 'pro_monthly', 'topup_pack']).default('pro_monthly'),
+  returnUrl: z.string().max(400).optional(),
 });
 
 const PrepayTopUpSchema = z.object({
@@ -116,8 +127,10 @@ async function resolveSessionUser(
 /**
  * Single Vercel Serverless Function powering:
  * - GET  /api/billing/wallet
+ * - POST /api/billing/create-checkout  (Dodo Payments hosted checkout — UPI/Cards/Global)
  * - POST /api/billing/create-order
  * - POST /api/billing/create-subscription
+ * - POST /api/webhooks/dodo            (exact raw body Standard Webhooks HMAC-SHA256 verification)
  * - POST /api/webhooks/razorpay        (exact raw body HMAC-SHA256 verification)
  * - GET|POST /api/internal/cron/reconcile (Bearer CRON_SECRET protected)
  * - GET  /api/admin/margins            (ADMIN_USER_IDS protected)
@@ -132,7 +145,23 @@ export default async function handler(
   const method = (req.method || 'GET').toUpperCase();
 
   try {
-    // 1. Razorpay Webhook (exact raw body — NO prior JSON mutation)
+    // 1a. Dodo Payments Standard Webhooks (exact raw body — NO prior JSON mutation)
+    if (method === 'POST' && pathname === '/api/webhooks/dodo') {
+      const rawBody = await readRawBody(req);
+      const whId = req.headers['webhook-id'];
+      const whTs = req.headers['webhook-timestamp'];
+      const whSig = req.headers['webhook-signature'];
+      const outcome = await handleDodoWebhookEvent({
+        rawBody,
+        webhookId: Array.isArray(whId) ? whId[0] : whId,
+        webhookTimestamp: Array.isArray(whTs) ? whTs[0] : whTs,
+        webhookSignature: Array.isArray(whSig) ? whSig[0] : whSig,
+      });
+      sendJson(res, outcome.statusCode, outcome.body);
+      return;
+    }
+
+    // 1b. Razorpay Webhook (exact raw body — NO prior JSON mutation)
     if (method === 'POST' && pathname === '/api/webhooks/razorpay') {
       const rawBody = await readRawBody(req);
       const signature = req.headers['x-razorpay-signature'];
@@ -163,6 +192,8 @@ export default async function handler(
     // 3. Wallet Balance Pill & Post-Checkout Polling (`GET /api/billing/wallet`)
     if (method === 'GET' && pathname === '/api/billing/wallet') {
       const identity = await resolveSessionUser(req, res);
+      const billingProvider = getActiveBillingProvider();
+      const dodoConfigured = isDodoPlanConfigured('pro_monthly');
       if (!defaultWalletStore.isReady()) {
         sendJson(res, 200, {
           plan: 'free',
@@ -174,6 +205,8 @@ export default async function handler(
           currentPeriodEnd: null,
           isAdmin: isAdminUser(identity.userId, identity.email),
           dbConfigured: false,
+          billingProvider,
+          dodoConfigured,
         });
         return;
       }
@@ -188,7 +221,32 @@ export default async function handler(
         currentPeriodEnd: wallet.currentPeriodEnd,
         isAdmin: isAdminUser(identity.userId, identity.email),
         dbConfigured: true,
+        billingProvider,
+        dodoConfigured,
       });
+      return;
+    }
+
+    // 3b. Create Hosted Dodo Payments Checkout Session (`POST /api/billing/create-checkout`)
+    if (method === 'POST' && pathname === '/api/billing/create-checkout') {
+      const identity = await resolveSessionUser(req, res);
+      if (!identity.isAuthenticated) {
+        sendJson(res, 401, { error: 'Sign in required before subscribing.' });
+        return;
+      }
+      const raw = await readJsonBody(req);
+      const parsed = CreateCheckoutSchema.safeParse(raw);
+      if (!parsed.success) {
+        sendJson(res, 400, { error: 'Invalid planKey.' });
+        return;
+      }
+      const session = await createDodoCheckoutSessionForUser({
+        userId: identity.userId,
+        email: identity.email,
+        planKey: parsed.data.planKey,
+        returnUrl: parsed.data.returnUrl,
+      });
+      sendJson(res, 200, session);
       return;
     }
 
