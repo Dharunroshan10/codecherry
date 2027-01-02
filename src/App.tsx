@@ -1485,9 +1485,15 @@ export function App() {
           if (window.innerWidth < 820) setSidebarCollapsed(true);
         }}
         onAuditWorkspace={() => void handleAuditWorkspace()}
-        onOpenRules={() => setActiveModal('rules')}
+        onOpenRules={() => {
+          setActiveModal('rules');
+          if (window.innerWidth < 820) setSidebarCollapsed(true);
+        }}
         onOpenPricing={() => navigateRoute('pricing', null)}
-        onOpenSettings={() => setActiveModal('settings')}
+        onOpenSettings={() => {
+          setActiveModal('settings');
+          if (window.innerWidth < 820) setSidebarCollapsed(true);
+        }}
         onOpenLogin={() => setLoginDismissed(false)}
         onSignOut={() => void handleSignOut()}
       />

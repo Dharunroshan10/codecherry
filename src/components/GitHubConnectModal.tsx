@@ -304,48 +304,62 @@ export function GitHubConnectModal({
       >
         {/* Header */}
         <div className="modal-head">
-          <div className="gh-modal-head__left">
-            {selectedRepo && (
+          <div className="modal-head__lead">
+            {selectedRepo ? (
               <button
                 type="button"
-                className="icon-btn"
+                className="modal-close"
                 onClick={() => setSelectedRepo(null)}
                 aria-label="Back to repositories"
               >
-                <ArrowLeft size={16} strokeWidth={1.7} aria-hidden="true" />
+                <ArrowLeft size={15} strokeWidth={1.8} aria-hidden="true" />
               </button>
-            )}
-            <GitHubLogoMark size={18} />
-            <h2>
-              {selectedRepo
-                ? selectedRepo.fullName
-                : status?.connected
-                  ? 'GitHub Repositories'
-                  : 'Connect GitHub'}
-            </h2>
-            {selectedRepo && (
-              <span className="gh-vis-badge">
-                {selectedRepo.private ? (
-                  <>
-                    <Lock size={11} aria-hidden="true" />
-                    <span>Private</span>
-                  </>
-                ) : (
-                  <>
-                    <Globe size={11} aria-hidden="true" />
-                    <span>Public</span>
-                  </>
-                )}
+            ) : (
+              <span className="modal-head__icon">
+                <GitHubLogoMark size={16} />
               </span>
             )}
+            <div className="modal-head__text">
+              <div className="gh-modal-head__title-row">
+                <h2>
+                  {selectedRepo
+                    ? selectedRepo.fullName
+                    : status?.connected
+                      ? 'GitHub repositories'
+                      : 'Connect GitHub'}
+                </h2>
+                {selectedRepo && (
+                  <span className="gh-vis-badge">
+                    {selectedRepo.private ? (
+                      <>
+                        <Lock size={11} aria-hidden="true" />
+                        <span>Private</span>
+                      </>
+                    ) : (
+                      <>
+                        <Globe size={11} aria-hidden="true" />
+                        <span>Public</span>
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+              <p className="modal-head__sub">
+                {selectedRepo
+                  ? 'Scan the full repository or pick specific files from a branch.'
+                  : status?.connected
+                    ? 'Browse synced repositories and import any branch for review.'
+                    : 'Authorize read-only access to audit public and private repos.'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="modal-close"
             onClick={onClose}
             aria-label="Close GitHub modal"
           >
-            <X size={16} strokeWidth={1.7} aria-hidden="true" />
+            <X size={15} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
 
@@ -357,9 +371,6 @@ export function GitHubConnectModal({
             /* State 1: OAuth env vars not configured yet */
             <div className="gh-setup">
               <div className="gh-hero">
-                <span className="gh-hero__icon">
-                  <GitHubLogoMark size={24} />
-                </span>
                 <h3>Enable 1-click GitHub authorization</h3>
                 <p className="modal-desc">
                   Add a free GitHub OAuth App once so users can authorize directly on GitHub, see all public &amp; private repositories in the sidebar, and import a full repo or specific files.
