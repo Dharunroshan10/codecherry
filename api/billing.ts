@@ -4,6 +4,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { getBetterAuthInstance, isBetterAuthDbReady } from '../server/auth.ts';
 import {
+  BillingCheckoutError,
   createDodoCheckoutSessionForUser,
   getActiveBillingProvider,
   handleDodoWebhookEvent,
@@ -323,6 +324,10 @@ export default async function handler(
     const msg = scrubSecrets(err instanceof Error ? err.message : 'Internal server error.');
     console.error('[api/billing] error:', msg);
     if (!res.headersSent) {
+      if (err instanceof BillingCheckoutError) {
+        sendJson(res, err.statusCode, { error: err.safeMessage });
+        return;
+      }
       sendJson(res, 500, {
         error: process.env.NODE_ENV === 'production' ? 'Billing operation failed.' : msg,
       });

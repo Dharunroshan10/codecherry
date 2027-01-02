@@ -157,6 +157,50 @@ describe('Dodo Payments Checkout & Standard Webhooks Integration', () => {
     assert.equal(result.provider, 'dodo');
     assert.equal(result.sessionId, 'cks_test_123');
     assert.equal(result.scansGranted, 50);
+
+    // Also verifies automatic live <-> test endpoint cross-retry on 401 when DODO_PAYMENTS_ENVIRONMENT is unset
+    const prevEnv = process.env.DODO_PAYMENTS_ENVIRONMENT;
+    delete process.env.DODO_PAYMENTS_ENVIRONMENT;
+    try {
+      const seenUrls: string[] = [];
+      const fallbackFetch = async (input: string | URL | Request) => {
+        const u = String(input);
+        seenUrls.push(u);
+        if (u.startsWith('https://live.dodopayments.com')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        return new Response(
+          JSON.stringify({
+            session_id: 'cks_test_retry',
+            checkout_url: 'https://test.checkout.dodopayments.com/session/cks_test_retry',
+          }),
+          { status: 200 },
+        );
+      };
+      const retried = await createDodoCheckoutSessionForUser({
+        userId: 'user-abc-123',
+        planKey: 'pro_monthly',
+        config: {
+          apiKey: 'opaque_test_key',
+          webhookSecret,
+          environment: 'live_mode',
+          baseUrl: 'https://live.dodopayments.com',
+          proProductId: 'pdt_pro_1100',
+          launchPassProductId: '',
+          topupProductId: '',
+          allowedPaymentMethods: [],
+          returnUrlBase: 'https://codecherry.vercel.app',
+        },
+        fetchFn: fallbackFetch as typeof fetch,
+      });
+      assert.equal(retried.sessionId, 'cks_test_retry');
+      assert.deepEqual(seenUrls, [
+        'https://live.dodopayments.com/checkouts',
+        'https://test.dodopayments.com/checkouts',
+      ]);
+    } finally {
+      if (prevEnv !== undefined) process.env.DODO_PAYMENTS_ENVIRONMENT = prevEnv;
+    }
   });
 
   it('3. grants 50 AI scans idempotently on webhook, notifies admin once, handles hold/cancel/refund', async () => {

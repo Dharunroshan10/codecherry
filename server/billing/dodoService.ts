@@ -214,6 +214,18 @@ function resolveSafeReturnUrl(candidate: string | undefined, fallbackBase: strin
   return defaultUrl;
 }
 
+export class BillingCheckoutError extends Error {
+  public readonly statusCode: number;
+  public readonly safeMessage: string;
+
+  constructor(statusCode: number, safeMessage: string) {
+    super(safeMessage);
+    this.name = 'BillingCheckoutError';
+    this.statusCode = statusCode;
+    this.safeMessage = safeMessage;
+  }
+}
+
 /**
  * Creates a hosted Dodo Payments checkout session via `POST /checkouts`.
  * Server-side product IDs and plan catalog exclusively control pricing & credits.
@@ -238,11 +250,15 @@ export async function createDodoCheckoutSessionForUser(params: {
 }> {
   const cfg = params.config ?? loadDodoConfig();
   if (!cfg.apiKey) {
-    throw new Error('Dodo Payments is not configured yet. Add DODO_PAYMENTS_API_KEY in environment variables.');
+    throw new BillingCheckoutError(
+      400,
+      'Dodo Payments is not configured yet. Add DODO_PAYMENTS_API_KEY in Vercel environment variables.',
+    );
   }
   const productId = resolveDodoProductId(params.planKey, cfg);
   if (!productId) {
-    throw new Error(
+    throw new BillingCheckoutError(
+      400,
       `Dodo Payments product ID missing for "${params.planKey}". Set DODO_${params.planKey === 'pro_monthly' ? 'PRO' : params.planKey === 'launch_pass' ? 'LAUNCH_PASS' : 'TOPUP'}_PRODUCT_ID.`,
     );
   }
@@ -270,23 +286,54 @@ export async function createDodoCheckoutSessionForUser(params: {
     payload.allowed_payment_method_types = cfg.allowedPaymentMethods;
   }
 
-  const res = await fetcher(`${cfg.baseUrl}/checkouts`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
+  const explicitEnv = Boolean((process.env.DODO_PAYMENTS_ENVIRONMENT || '').trim());
+  const altBaseUrl =
+    cfg.baseUrl === 'https://test.dodopayments.com'
+      ? 'https://live.dodopayments.com'
+      : 'https://test.dodopayments.com';
+  const candidateBaseUrls = explicitEnv ? [cfg.baseUrl] : [cfg.baseUrl, altBaseUrl];
 
-  const rawText = await res.text();
-  if (!res.ok) {
-    throw new Error(`Dodo Payments API HTTP ${res.status}: ${scrubSecrets(rawText.slice(0, 220))}`);
+  let res: Response | null = null;
+  let rawText = '';
+  for (let i = 0; i < candidateBaseUrls.length; i++) {
+    const baseUrl = candidateBaseUrls[i];
+    res = await fetcher(`${baseUrl}/checkouts`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    rawText = await res.text();
+    if (res.ok) break;
+    if ((res.status === 401 || res.status === 403) && i + 1 < candidateBaseUrls.length) {
+      continue;
+    }
+    break;
+  }
+
+  if (!res || !res.ok) {
+    const status = res?.status ?? 502;
+    const detail = scrubSecrets(rawText.slice(0, 220));
+    if (status === 401 || status === 403) {
+      throw new BillingCheckoutError(
+        502,
+        `Dodo Payments rejected the API key (HTTP ${status}) — verify DODO_PAYMENTS_API_KEY, DODO_PAYMENTS_ENVIRONMENT (${cfg.environment}), and that your key has Checkout Sessions Write permission.`,
+      );
+    }
+    if (status === 404 || status === 422 || status === 400) {
+      throw new BillingCheckoutError(
+        400,
+        `Dodo Payments error (HTTP ${status}): ${detail || 'Verify DODO_PRO_PRODUCT_ID matches the active Test/Live mode.'}`,
+      );
+    }
+    throw new BillingCheckoutError(502, `Dodo Payments API HTTP ${status}: ${detail}`);
   }
 
   const data = JSON.parse(rawText) as { session_id?: string; checkout_url?: string };
   if (!data.session_id || !data.checkout_url) {
-    throw new Error('Dodo Payments did not return a checkout session URL.');
+    throw new BillingCheckoutError(502, 'Dodo Payments did not return a checkout session URL.');
   }
 
   return {
