@@ -32,8 +32,9 @@ function normalizeGoogleModel(raw: string | undefined | null, fallback: string):
 }
 
 export function buildGoogleProviderConfig(apiKey: string): LlmProviderConfig {
-  const useVertex =
-    process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true' || apiKey.trim().startsWith('AQ.');
+  // Google now issues `AQ.` keys for Google AI Studio as well as Vertex Express.
+  // Default to AI Studio (`generativelanguage.googleapis.com`) unless explicitly opted into Vertex Express.
+  const useVertex = process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true';
   return {
     provider: useVertex ? 'vertex_express' : 'gemini',
     fastModel: normalizeGoogleModel(
@@ -215,6 +216,13 @@ export async function callRoutedLlm(params: {
 
     if (cfg.provider === 'gemini' || cfg.provider === 'vertex_express') {
       const candidateModels = [...new Set([model, 'gemini-2.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean))];
+      const altBaseUrl =
+        cfg.baseUrl?.includes('aiplatform.googleapis.com')
+          ? 'https://generativelanguage.googleapis.com/v1beta'
+          : 'https://aiplatform.googleapis.com/v1/publishers/google';
+      const baseUrls = cfg.apiKey.trim().startsWith('AQ.')
+        ? [cfg.baseUrl, altBaseUrl]
+        : [cfg.baseUrl];
       const geminiContents =
         params.messages && params.messages.length > 0
           ? params.messages.map((m) => ({
@@ -224,49 +232,57 @@ export async function callRoutedLlm(params: {
           : [{ role: 'user', parts: [{ text: params.prompt }] }];
 
       let lastGeminiErr: Error | null = null;
-      for (const candidateModel of candidateModels) {
-        const endpoint = `${cfg.baseUrl}/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: params.system }] },
-            contents: geminiContents,
-            generationConfig: {
-              maxOutputTokens: maxTokens,
-              temperature,
-              ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
-            },
-          }),
-        });
-        if (!res.ok) {
-          const body = await res.text().catch(() => '');
-          lastGeminiErr = new Error(`Gemini HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
-          if (res.status === 404) {
-            continue;
+      for (const baseUrl of baseUrls) {
+        let tryAltEndpoint = false;
+        for (const candidateModel of candidateModels) {
+          const endpoint = `${baseUrl}/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: params.system }] },
+              contents: geminiContents,
+              generationConfig: {
+                maxOutputTokens: maxTokens,
+                temperature,
+                ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+              },
+            }),
+          });
+          if (!res.ok) {
+            const body = await res.text().catch(() => '');
+            lastGeminiErr = new Error(`Gemini HTTP ${res.status}: ${scrubSecrets(body.slice(0, 180))}`);
+            if (res.status === 404) {
+              continue;
+            }
+            if ((res.status === 401 || res.status === 403) && baseUrls.length > 1) {
+              tryAltEndpoint = true;
+              break;
+            }
+            throw lastGeminiErr;
           }
-          throw lastGeminiErr;
+          const data = (await res.json()) as {
+            candidates?: Array<{
+              finishReason?: string;
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+            usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+          };
+          const cand = data.candidates?.[0];
+          const text = (cand?.content?.parts ?? [])
+            .map((p) => p.text ?? '')
+            .join('\n');
+          return {
+            text,
+            promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+            completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+            model: candidateModel,
+            provider: baseUrl?.includes('aiplatform.googleapis.com') ? 'vertex_express' : 'gemini',
+            finishReason: cand?.finishReason ?? null,
+          };
         }
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            finishReason?: string;
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-          usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
-        };
-        const cand = data.candidates?.[0];
-        const text = (cand?.content?.parts ?? [])
-          .map((p) => p.text ?? '')
-          .join('\n');
-        return {
-          text,
-          promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
-          completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
-          model: candidateModel,
-          provider: cfg.provider,
-          finishReason: cand?.finishReason ?? null,
-        };
+        if (!tryAltEndpoint) break;
       }
       throw lastGeminiErr ?? new Error('Gemini request failed.');
     }

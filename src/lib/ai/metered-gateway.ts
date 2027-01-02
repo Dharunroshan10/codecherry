@@ -200,24 +200,50 @@ function buildFallbackModelOrder(primaryModel: string): string[] {
   return [...new Set(order.filter(Boolean))];
 }
 
-let cachedSdkClient: GoogleGenAI | null = null;
-let cachedSdkKey = '';
+let cachedAiStudioClient: GoogleGenAI | null = null;
+let cachedAiStudioKey = '';
+let cachedVertexClient: GoogleGenAI | null = null;
+let cachedVertexKey = '';
+
+function getSdkForMode(apiKey: string, useVertex: boolean): GoogleGenAI {
+  if (useVertex) {
+    if (!cachedVertexClient || cachedVertexKey !== apiKey) {
+      cachedVertexClient = new GoogleGenAI({ vertexai: true, apiKey });
+      cachedVertexKey = apiKey;
+    }
+    return cachedVertexClient;
+  }
+  if (!cachedAiStudioClient || cachedAiStudioKey !== apiKey) {
+    cachedAiStudioClient = new GoogleGenAI({ apiKey });
+    cachedAiStudioKey = apiKey;
+  }
+  return cachedAiStudioClient;
+}
+
+function isEndpointAuthMismatchError(err: unknown): boolean {
+  const obj = (err && typeof err === 'object' ? err : {}) as {
+    status?: number;
+    statusCode?: number;
+    message?: string;
+  };
+  const status = Number(obj.status ?? obj.statusCode ?? 0);
+  const msg = String(obj.message ?? err ?? '');
+  return (
+    status === 401 ||
+    status === 403 ||
+    /aiplatform\.googleapis\.com|Agent Platform API|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)
+  );
+}
 
 function getLiveGeminiAdapter(): GeminiClientAdapter {
   const apiKey = getMasterGeminiApiKey();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
-  const useVertexExpress =
-    process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true' || apiKey.startsWith('AQ.');
-  const cacheSig = `${useVertexExpress ? 'vx:' : 'ai:'}${apiKey}`;
-  if (!cachedSdkClient || cachedSdkKey !== cacheSig) {
-    cachedSdkClient = useVertexExpress
-      ? new GoogleGenAI({ vertexai: true, apiKey })
-      : new GoogleGenAI({ apiKey });
-    cachedSdkKey = cacheSig;
-  }
-  const sdk = cachedSdkClient;
+  // Google now issues `AQ.` keys for Google AI Studio too — default to AI Studio unless explicitly opted into Vertex Express,
+  // and automatically try the alternate endpoint on 401/403 for `AQ.` keys so both key types work seamlessly.
+  const preferVertex = process.env.GOOGLE_USE_VERTEX_EXPRESS === 'true';
+  const modeOrder = apiKey.startsWith('AQ.') ? [preferVertex, !preferVertex] : [preferVertex];
 
   return {
     async generateContent(params) {
@@ -237,27 +263,37 @@ function getLiveGeminiAdapter(): GeminiClientAdapter {
 
       const candidatesToTry = buildFallbackModelOrder(params.model);
       let lastErr: unknown = null;
-      for (const candidateModel of candidatesToTry) {
-        try {
-          const response = await sdk.models.generateContent({
-            model: candidateModel,
-            contents: params.contents,
-            config,
-          });
+      for (const useVertex of modeOrder) {
+        const sdk = getSdkForMode(apiKey, useVertex);
+        let shouldTryAlternateEndpoint = false;
+        for (const candidateModel of candidatesToTry) {
+          try {
+            const response = await sdk.models.generateContent({
+              model: candidateModel,
+              contents: params.contents,
+              config,
+            });
 
-          return {
-            text: response.text ?? '',
-            usageMetadata: response.usageMetadata,
-            candidates: response.candidates?.map((c) => ({
-              finishReason: typeof c.finishReason === 'string' ? c.finishReason : undefined,
-            })),
-          };
-        } catch (err) {
-          lastErr = err;
-          if (!isModelNotFoundOrUnavailableError(err)) {
+            return {
+              text: response.text ?? '',
+              usageMetadata: response.usageMetadata,
+              candidates: response.candidates?.map((c) => ({
+                finishReason: typeof c.finishReason === 'string' ? c.finishReason : undefined,
+              })),
+            };
+          } catch (err) {
+            lastErr = err;
+            if (isModelNotFoundOrUnavailableError(err)) {
+              continue;
+            }
+            if (isEndpointAuthMismatchError(err) && modeOrder.length > 1) {
+              shouldTryAlternateEndpoint = true;
+              break;
+            }
             throw err;
           }
         }
+        if (!shouldTryAlternateEndpoint) break;
       }
       throw lastErr;
     },
@@ -273,20 +309,30 @@ function getLiveGeminiAdapter(): GeminiClientAdapter {
 
       const candidatesToTry = buildFallbackModelOrder(params.model);
       let lastErr: unknown = null;
-      for (const candidateModel of candidatesToTry) {
-        try {
-          const stream = await sdk.models.generateContentStream({
-            model: candidateModel,
-            contents: params.contents,
-            config,
-          });
-          return stream as AsyncIterable<GeminiStreamChunkLike>;
-        } catch (err) {
-          lastErr = err;
-          if (!isModelNotFoundOrUnavailableError(err)) {
+      for (const useVertex of modeOrder) {
+        const sdk = getSdkForMode(apiKey, useVertex);
+        let shouldTryAlternateEndpoint = false;
+        for (const candidateModel of candidatesToTry) {
+          try {
+            const stream = await sdk.models.generateContentStream({
+              model: candidateModel,
+              contents: params.contents,
+              config,
+            });
+            return stream as AsyncIterable<GeminiStreamChunkLike>;
+          } catch (err) {
+            lastErr = err;
+            if (isModelNotFoundOrUnavailableError(err)) {
+              continue;
+            }
+            if (isEndpointAuthMismatchError(err) && modeOrder.length > 1) {
+              shouldTryAlternateEndpoint = true;
+              break;
+            }
             throw err;
           }
         }
+        if (!shouldTryAlternateEndpoint) break;
       }
       throw lastErr;
     },

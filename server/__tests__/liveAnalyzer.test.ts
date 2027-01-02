@@ -6,6 +6,7 @@ import { answerGroundedChatFromReport } from '../chat/groundedChat.ts';
 import { createApp } from '../index.ts';
 import { fetchPublicGitHubRepoViaApi } from '../ingestion/githubApiFetcher.ts';
 import { runLiveAnalysisStream } from '../pipeline/liveAnalyzer.ts';
+import { buildGoogleProviderConfig, callRoutedLlm } from '../stage4/llmRouter.ts';
 import { signAuthJwt } from '../security/authz.ts';
 import { runVerificationLoop } from '../vaccine/verifyLoop.ts';
 
@@ -444,6 +445,38 @@ describe('Live AI Analyzer & Serverless Engine Suite', () => {
           }),
         InsufficientCreditsError,
       );
+
+      // 4. AQ. keys default to Google AI Studio (generativelanguage.googleapis.com) and cross-retry Vertex Express on 403
+      const cfg = buildGoogleProviderConfig('AQ.test_ai_studio_key');
+      assert.equal(cfg.provider, 'gemini');
+      assert.ok(cfg.baseUrl?.includes('generativelanguage.googleapis.com'));
+
+      const seenUrls: string[] = [];
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        seenUrls.push(url);
+        if (url.includes('generativelanguage.googleapis.com')) {
+          return new Response(JSON.stringify({ error: { code: 403, message: 'try vertex' } }), { status: 403 });
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Vertex OK' }] } }],
+            usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch;
+
+      const altRes = await callRoutedLlm({
+        tier: 'reasoning',
+        system: 'Be brief',
+        prompt: 'Hi',
+        config: cfg,
+      });
+      assert.equal(altRes.provider, 'vertex_express');
+      assert.equal(altRes.text, 'Vertex OK');
+      assert.ok(seenUrls.some((u) => u.includes('generativelanguage.googleapis.com')));
+      assert.ok(seenUrls.some((u) => u.includes('aiplatform.googleapis.com')));
     } finally {
       globalThis.fetch = prevFetch;
       if (prevGemini === undefined) delete process.env.GOOGLE_API_KEY;
