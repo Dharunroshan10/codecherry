@@ -319,7 +319,7 @@ export async function createDodoCheckoutSessionForUser(params: {
     if (status === 401 || status === 403) {
       throw new BillingCheckoutError(
         502,
-        `Dodo Payments rejected the API key (HTTP ${status}) — verify DODO_PAYMENTS_API_KEY, DODO_PAYMENTS_ENVIRONMENT (${cfg.environment}), and that your key has Checkout Sessions Write permission.`,
+        `Dodo Payments rejected the request (HTTP ${status} in ${cfg.environment})${detail ? `: ${detail}` : ''} — verify DODO_PAYMENTS_API_KEY, permissions, and Live KYC status.`,
       );
     }
     if (status === 404 || status === 422 || status === 400) {
